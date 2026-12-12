@@ -39,7 +39,17 @@ PRICE = int(os.getenv("PRICE_EGP", "30"))
 OUT_DIR = os.path.join(db.DATA_DIR, "outputs")
 
 (MENU, SUBJECT, TOPIC, GOV, AREA, SCHOOL, TEACHER, TEAM_COUNT, NAMES,
- TEAM_NAME, DIST, MANUAL, PHONE, RECEIPT, RECOVER) = range(15)
+ TEAM_NAME, DIST, MANUAL, PHONE, RECEIPT, RECOVER,
+ REVIEW, EDIT_FIELD, EDIT_NAME_PICK, EDIT_NAME) = range(19)
+
+# الحقول النصية القابلة للتعديل في شاشة المراجعة: مفتاح الزر -> (الاسم الظاهر، مفتاح user_data)
+EDIT_FIELDS = {
+    "gov": ("المحافظة", "gov"),
+    "area": ("الإدارة التعليمية", "area"),
+    "school": ("اسم المدرسة", "school"),
+    "teacher": ("اسم المعلم المشرف", "teacher"),
+    "team": ("اسم الفريق", "team_name"),
+}
 
 H = ParseMode.HTML
 ORD = ["الأول", "الثاني", "الثالث", "الرابع", "الخامس"]
@@ -84,6 +94,97 @@ async def strip_kb(q):
         pass
 
 
+# ----------------------------------------------------------------------
+# الاشتراك الإجباري (قنوات/جروب)
+# ----------------------------------------------------------------------
+def _load_force_sub() -> list:
+    """يقرأ FORCE_SUB_1 .. FORCE_SUB_5، كل واحد بالشكل:  المعرّف|الرابط|الاسم
+    مثال:  @my_channel|https://t.me/my_channel|قناة تحديثات بوت الأبحاث
+    أو للأماكن الخاصة:  -1001234567890|https://t.me/+AbCdEf|جروب البكالوريا
+    (الرابط والاسم اختياريان لو المعرّف @username)."""
+    items = []
+    for i in range(1, 6):
+        raw = os.getenv(f"FORCE_SUB_{i}", "").strip()
+        if not raw:
+            continue
+        f = [x.strip() for x in raw.split("|")]
+        chat = f[0]
+        link = f[1] if len(f) > 1 else ""
+        name = f[2] if len(f) > 2 and f[2] else chat
+        if chat.startswith("@") and not link:
+            link = "https://t.me/" + chat[1:]
+        if re.fullmatch(r"-?\d+", chat):
+            chat = int(chat)
+        if not link:
+            log.warning("FORCE_SUB_%d بدون رابط، لن يظهر له زر اشتراك", i)
+        items.append({"chat": chat, "link": link, "name": name})
+    return items
+
+
+FORCE_SUB = _load_force_sub()
+_sub_warned = set()
+
+
+async def missing_subs(bot, user_id: int) -> list:
+    missing = []
+    for it in FORCE_SUB:
+        try:
+            m = await bot.get_chat_member(it["chat"], user_id)
+            ok = m.status in ("member", "administrator", "creator") or (
+                m.status == "restricted" and getattr(m, "is_member", False)
+            )
+        except TelegramError as exc:
+            # غالباً البوت مش مشرف هناك أو المعرّف غلط: لا نمنع الطلاب، لكن ننبه الأدمن
+            log.error("تعذر فحص الاشتراك في %s: %s", it["name"], exc)
+            if it["name"] not in _sub_warned and ADMIN_ID:
+                _sub_warned.add(it["name"])
+                try:
+                    await bot.send_message(
+                        ADMIN_ID,
+                        f"⚠️ البوت لا يستطيع فحص الاشتراك في «{it['name']}».\n"
+                        f"تأكد أنه مُضاف كمشرف (Admin) هناك وأن المعرّف صحيح.\nالخطأ: {exc}",
+                    )
+                except TelegramError:
+                    pass
+            ok = True
+        if not ok:
+            missing.append(it)
+    return missing
+
+
+async def gate(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    """True = يقدر يكمل. False = أرسلنا له رسالة الاشتراك."""
+    user = update.effective_user
+    if not FORCE_SUB or user.id == ADMIN_ID:
+        return True
+    missing = await missing_subs(context.bot, user.id)
+    if not missing:
+        return True
+    names = "\n".join(f"• {e(m['name'])}" for m in missing)
+    rows = [[Btn(f"📢 {m['name']}", url=m["link"])] for m in missing if m["link"]]
+    rows.append([Btn("✅ تحقق", callback_data="fs:check")])
+    await say(
+        update, context,
+        "🔒 <b>للاستخدام لازم تشترك الأول في:</b>\n\n" + names +
+        "\n\nاشترك ثم اضغط <b>✅ تحقق</b>.",
+        Markup(rows),
+    )
+    return False
+
+
+async def fs_check_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    missing = []
+    if FORCE_SUB and q.from_user.id != ADMIN_ID:
+        missing = await missing_subs(context.bot, q.from_user.id)
+    if missing:
+        await q.answer("⚠️ لسه مشتركتش في كل القنوات المطلوبة", show_alert=True)
+        return
+    await q.answer("✅ تم التحقق")
+    await strip_kb(q)
+    await start(update, context)
+
+
 def clean_text(update: Update, minlen=2, maxlen=80):
     t = " ".join((update.message.text or "").split())
     return t if minlen <= len(t) <= maxlen else None
@@ -110,6 +211,8 @@ def build_info(o: dict) -> dict:
 # ----------------------------------------------------------------------
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data.clear()
+    if not await gate(update, context):
+        return ConversationHandler.END
     text = (
         "🎓 <b>أهلاً بك في بوت الأبحاث المدرسية</b>\n"
         "بحثك الرسمي كاملاً بصيغتي Word و PDF جاهزاً للطباعة.\n\n"
@@ -134,22 +237,30 @@ async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # ----------------------------------------------------------------------
 # إنشاء بحث جديد
 # ----------------------------------------------------------------------
-def subject_kb():
-    return Markup([
+def subject_kb(editing: bool = False):
+    rows = [
         [Btn("📖 اللغة العربية", callback_data="sub:ar")],
         [Btn("🔤 اللغة الإنجليزية", callback_data="sub:en")],
         [Btn("🏛️ التاريخ الوطني", callback_data="sub:hi")],
-    ])
+    ]
+    if editing:
+        rows.append([Btn("🔙 رجوع للمراجعة", callback_data="rv:back")])
+    return Markup(rows)
 
 
 async def new_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
     await q.answer()
-    context.user_data.clear()
+    if not await gate(update, context):
+        return ConversationHandler.END
+    editing = bool(context.user_data.get("editing_topic"))
+    if not editing:
+        context.user_data.clear()
     try:
-        await q.edit_message_text("📚 <b>اختر المادة:</b>", parse_mode=H, reply_markup=subject_kb())
+        await q.edit_message_text("📚 <b>اختر المادة:</b>", parse_mode=H,
+                                  reply_markup=subject_kb(editing))
     except TelegramError:
-        await say(update, context, "📚 <b>اختر المادة:</b>", subject_kb())
+        await say(update, context, "📚 <b>اختر المادة:</b>", subject_kb(editing))
     return SUBJECT
 
 
@@ -157,12 +268,15 @@ async def on_subject(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
     await q.answer()
     key = q.data.split(":")[1]
-    context.user_data["subject"] = key
+    editing = bool(context.user_data.get("editing_topic"))
+    context.user_data["pending_subject" if editing else "subject"] = key
     subj = SUBJECTS[key]
     lines = [f"{i + 1}. {e(t['title'])}" for i, t in enumerate(subj["topics"])]
     text = f"📌 <b>{e(subj['name'])}</b>\nاختر رقم الموضوع:\n\n" + "\n".join(lines)
     nums = [Btn(str(i + 1), callback_data=f"top:{i}") for i in range(len(subj["topics"]))]
     rows = [nums[:5], nums[5:], [Btn("🔙 رجوع", callback_data="back:sub")]]
+    if editing:
+        rows.append([Btn("↩️ إلغاء التعديل والرجوع للمراجعة", callback_data="rv:back")])
     await q.edit_message_text(text, parse_mode=H, reply_markup=Markup(rows))
     return TOPIC
 
@@ -172,6 +286,8 @@ async def on_topic(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await q.answer()
     idx = int(q.data.split(":")[1])
     ud = context.user_data
+    if "pending_subject" in ud:
+        ud["subject"] = ud.pop("pending_subject")
     ud["topic_idx"] = idx
     t = SUBJECTS[ud["subject"]]["topics"][idx]
     axes = "\n".join(f"{i + 1}. {e(a)}" for i, a in enumerate(t["axes"]))
@@ -179,6 +295,8 @@ async def on_topic(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"✅ <b>الموضوع:</b> {e(t['title'])}\n\n❓ {e(t['question'])}\n\n📌 <b>المحاور:</b>\n{axes}",
         parse_mode=H,
     )
+    if ud.pop("editing_topic", None):
+        return await show_review(update, context)
     await say(update, context, "🏫 اكتب اسم <b>المحافظة</b>:")
     return GOV
 
@@ -233,6 +351,8 @@ async def got_count(update, context):
     n = int(q.data.split(":")[1])
     context.user_data["n"] = n
     context.user_data["students"] = []
+    context.user_data.pop("assignments", None)
+    context.user_data.pop("asg", None)
     await say(update, context, f"✍️ اكتب اسم الطالب <b>{ORD[0]}</b> (رقم 1 من {n}):")
     return NAMES
 
@@ -248,16 +368,21 @@ async def got_name(update, context):
     if i < n:
         await say(update, context, f"✍️ اكتب اسم الطالب <b>{ORD[i]}</b> (رقم {i + 1} من {n}):")
         return NAMES
+    if "team_name" in ud:  # وضع التعديل: اسم الفريق موجود بالفعل
+        return await ask_dist(update, context)
     kb = Markup([[Btn("تخطي (اقتراح اسم تلقائي)", callback_data="team:skip")]])
     await say(update, context, "🏷️ اكتب <b>اسم الفريق</b> أو اضغط تخطي ليقترح البوت اسماً:", kb)
     return TEAM_NAME
 
 
 async def ask_dist(update, context):
-    kb = Markup([
+    rows = [
         [Btn("🎲 توزيع تلقائي عادل", callback_data="dist:auto")],
         [Btn("✍️ توزيع يدوي", callback_data="dist:manual")],
-    ])
+    ]
+    if "assignments" in context.user_data:  # وضع التعديل
+        rows.append([Btn("↩️ إلغاء والرجوع للمراجعة", callback_data="rv:back")])
+    kb = Markup(rows)
     await say(update, context, "📋 كيف تريد توزيع <b>المحاور الخمسة</b> على أفراد الفريق؟", kb)
     return DIST
 
@@ -289,7 +414,7 @@ async def dist_cb(update, context):
     if q.data == "dist:auto":
         n = ud["n"]
         ud["assignments"] = [i % n for i in range(5)]
-        return await preview_and_pay(update, context)
+        return await show_review(update, context)
     ud["asg"] = []
     return await ask_axis(update, context)
 
@@ -317,10 +442,26 @@ async def manual_cb(update, context):
         await say(update, context, "⚠️ يجب أن يكون لكل طالب محور واحد على الأقل. لنعد التوزيع من البداية.")
         return await ask_axis(update, context)
     ud["assignments"] = ud["asg"]
-    return await preview_and_pay(update, context)
+    return await show_review(update, context)
 
 
-async def preview_and_pay(update, context):
+def review_kb():
+    return Markup([
+        [Btn("✅ تأكيد ومتابعة للدفع", callback_data="rv:ok")],
+        [Btn("🎯 المادة/الموضوع", callback_data="rv:topic"),
+         Btn("📍 المحافظة", callback_data="rv:gov")],
+        [Btn("🏛️ الإدارة", callback_data="rv:area"),
+         Btn("🏫 المدرسة", callback_data="rv:school")],
+        [Btn("👨‍🏫 المعلم", callback_data="rv:teacher"),
+         Btn("🏷️ اسم الفريق", callback_data="rv:team")],
+        [Btn("👥 أسماء الطلاب", callback_data="rv:names"),
+         Btn("📋 توزيع المحاور", callback_data="rv:dist")],
+        [Btn("🔢 عدد الأفراد", callback_data="rv:count")],
+    ])
+
+
+async def show_review(update, context):
+    """شاشة المراجعة: معاينة الغلاف + أزرار لتعديل أي بيان قبل الدفع."""
     ud = context.user_data
     s = SUBJECTS[ud["subject"]]
     t = s["topics"][ud["topic_idx"]]
@@ -330,7 +471,8 @@ async def preview_and_pay(update, context):
         for i, a in enumerate(t["axes"])
     )
     preview = (
-        "📄 <b>معاينة صفحة الغلاف (مجانية)</b>\n"
+        "📝 <b>راجع بياناتك</b> (معاينة الغلاف مجانية)\n"
+        "لو في أي غلطة اضغط الزر الخاص بها وعدّلها، ثم اضغط <b>تأكيد</b>.\n"
         "━━━━━━━━━━━━━━\n"
         f"🏫 <b>مدرسة {e(ud['school'])}</b>\n"
         f"📍 محافظة {e(ud['gov'])} — إدارة {e(ud['area'])} التعليمية\n"
@@ -342,14 +484,113 @@ async def preview_and_pay(update, context):
         "📋 <b>جدول توزيع المهام</b>\n"
         f"{tasks}"
     )
-    await say(update, context, preview)
+    await say(update, context, preview, review_kb())
+    return REVIEW
+
+
+async def go_pay(update, context):
+    kb = Markup([[Btn("✏️ تعديل بيانات البحث", callback_data="rv:edit")]])
     await say(
         update, context,
         f"💳 للحصول على البحث كاملاً بصيغتي Word و PDF جاهزاً للطباعة، يرجى تحويل مبلغ "
         f"<b>{PRICE} جنيهاً</b> على رقم فودافون كاش: <code>{e(VODA)}</code>\n\n"
         "ثم أرسل الآن <b>رقم الهاتف (11 رقماً)</b> الذي قمت بالتحويل منه.",
+        kb,
     )
     return PHONE
+
+
+BACK_KB = Markup([[Btn("↩️ إلغاء والرجوع للمراجعة", callback_data="rv:back")]])
+
+
+async def review_cb(update, context):
+    q = update.callback_query
+    await q.answer()
+    await strip_kb(q)
+    ud = context.user_data
+    if "assignments" not in ud or "students" not in ud:
+        await say(update, context, "انتهت الجلسة. أرسل /start للبدء من جديد.")
+        return ConversationHandler.END
+    action = q.data.split(":")[1]
+
+    if action == "ok":
+        return await go_pay(update, context)
+    if action in EDIT_FIELDS:
+        label = EDIT_FIELDS[action][0]
+        ud["edit_field"] = action
+        await say(update, context, f"✏️ اكتب <b>{label}</b> الجديد:", BACK_KB)
+        return EDIT_FIELD
+    if action == "names":
+        rows = [[Btn(f"{i + 1}. {n}", callback_data=f"rn:{i}")] for i, n in enumerate(ud["students"])]
+        rows.append([Btn("↩️ إلغاء والرجوع للمراجعة", callback_data="rv:back")])
+        await say(update, context, "👥 اختر الطالب الذي تريد تعديل اسمه:", Markup(rows))
+        return EDIT_NAME_PICK
+    if action == "dist":
+        return await ask_dist(update, context)
+    if action == "count":
+        rows = [[Btn("3 طلاب", callback_data="cnt:3"), Btn("4 طلاب", callback_data="cnt:4"),
+                 Btn("5 طلاب", callback_data="cnt:5")],
+                [Btn("↩️ إلغاء والرجوع للمراجعة", callback_data="rv:back")]]
+        await say(update, context,
+                  "🔢 اختر عدد الأفراد الجديد.\n⚠️ بعد الاختيار ستكتب أسماء الطلاب من جديد وتوزع المحاور من جديد.",
+                  Markup(rows))
+        return TEAM_COUNT
+    if action == "topic":
+        ud["editing_topic"] = True
+        await say(update, context, "📚 اختر المادة:", subject_kb(True))
+        return SUBJECT
+    return REVIEW
+
+
+async def review_back_cb(update, context):
+    """رجوع لشاشة المراجعة (من أي خطوة تعديل أو من صفحة الدفع)."""
+    q = update.callback_query
+    await q.answer()
+    await strip_kb(q)
+    ud = context.user_data
+    for k in ("editing_topic", "pending_subject", "edit_field", "edit_idx", "asg"):
+        ud.pop(k, None)
+    if "assignments" not in ud or "students" not in ud:
+        await say(update, context, "انتهت الجلسة. أرسل /start للبدء من جديد.")
+        return ConversationHandler.END
+    return await show_review(update, context)
+
+
+async def got_field(update, context):
+    ud = context.user_data
+    field = ud.get("edit_field")
+    t = clean_text(update)
+    if field not in EDIT_FIELDS or not t:
+        await say(update, context, "من فضلك اكتب قيمة صحيحة.", BACK_KB)
+        return EDIT_FIELD
+    ud[EDIT_FIELDS[field][1]] = t
+    ud.pop("edit_field", None)
+    return await show_review(update, context)
+
+
+async def pick_name_cb(update, context):
+    q = update.callback_query
+    await q.answer()
+    await strip_kb(q)
+    idx = int(q.data.split(":")[1])
+    ud = context.user_data
+    if idx >= len(ud.get("students", [])):
+        return await review_back_cb(update, context)
+    ud["edit_idx"] = idx
+    await say(update, context, f"✏️ اكتب الاسم الجديد بدل <b>{e(ud['students'][idx])}</b>:", BACK_KB)
+    return EDIT_NAME
+
+
+async def got_new_name(update, context):
+    ud = context.user_data
+    idx = ud.get("edit_idx")
+    t = clean_text(update, 2, 60)
+    if idx is None or not t:
+        await say(update, context, "من فضلك اكتب اسماً صحيحاً.", BACK_KB)
+        return EDIT_NAME
+    ud["students"][idx] = t
+    ud.pop("edit_idx", None)
+    return await show_review(update, context)
 
 
 async def got_phone(update, context):
@@ -359,8 +600,19 @@ async def got_phone(update, context):
         await say(update, context, "⚠️ الرقم غير صحيح. أرسل رقماً مكوناً من 11 رقماً يبدأ بـ 01.")
         return PHONE
     context.user_data["phone"] = phone
-    await say(update, context, "📸 أرسل الآن <b>صورة (سكرين شوت) لإيصال التحويل</b>.")
+    kb = Markup([[Btn("✏️ تعديل رقم الهاتف", callback_data="edit:phone")]])
+    await say(update, context,
+              f"📱 الرقم المسجل: <code>{e(phone)}</code>\n\n"
+              "📸 أرسل الآن <b>صورة (سكرين شوت) لإيصال التحويل</b>.", kb)
     return RECEIPT
+
+
+async def edit_phone_cb(update, context):
+    q = update.callback_query
+    await q.answer()
+    await strip_kb(q)
+    await say(update, context, "✏️ أرسل رقم الهاتف الصحيح (11 رقماً) الذي حوّلت منه:")
+    return PHONE
 
 
 async def need_photo(update, context):
@@ -526,7 +778,32 @@ async def send_files(bot, chat_id: int, code: str, caption: str = None) -> bool:
         return False
 
 
+GEN_CONCURRENCY = max(1, int(os.getenv("GEN_CONCURRENCY", "2") or 2))
+_gen_sem = None
+
+
+def _get_sem() -> asyncio.Semaphore:
+    global _gen_sem
+    if _gen_sem is None:
+        _gen_sem = asyncio.Semaphore(GEN_CONCURRENCY)
+    return _gen_sem
+
+
 async def process_order(app: Application, code: str):
+    """طابور: لا يشتغل أكثر من GEN_CONCURRENCY بحث في نفس الوقت، والباقي ينتظر دوره."""
+    sem = _get_sem()
+    if sem.locked():
+        try:
+            await app.bot.send_message(
+                ADMIN_ID, f"⏳ الطلب {code} في الطابور وسيبدأ تلقائياً عند انتهاء طلب شغّال."
+            )
+        except TelegramError:
+            pass
+    async with sem:
+        await _process_order_inner(app, code)
+
+
+async def _process_order_inner(app: Application, code: str):
     o = db.get_order(code)
     info = build_info(o)
     try:
@@ -592,6 +869,8 @@ async def admin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def recover_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
     await q.answer()
+    if not await gate(update, context):
+        return ConversationHandler.END
     await strip_kb(q)
     await say(update, context,
               "📂 أرسل <b>رقم الهاتف</b> (11 رقماً) الذي حوّلت منه، أو <b>كود الطلب</b> مثل <code>ORD-AB12CD</code>:")
@@ -664,23 +943,35 @@ def main():
         states={
             MENU: [CallbackQueryHandler(new_cb, pattern=r"^menu:new$"),
                    CallbackQueryHandler(recover_cb, pattern=r"^menu:recover$")],
-            SUBJECT: [CallbackQueryHandler(on_subject, pattern=r"^sub:")],
+            SUBJECT: [CallbackQueryHandler(on_subject, pattern=r"^sub:"),
+                       CallbackQueryHandler(review_back_cb, pattern=r"^rv:(back|edit)$")],
             TOPIC: [CallbackQueryHandler(on_topic, pattern=r"^top:\d+$"),
-                    CallbackQueryHandler(new_cb, pattern=r"^back:sub$")],
+                    CallbackQueryHandler(new_cb, pattern=r"^back:sub$"),
+                    CallbackQueryHandler(review_back_cb, pattern=r"^rv:(back|edit)$")],
             GOV: [MessageHandler(text_only, got_gov)],
             AREA: [MessageHandler(text_only, got_area)],
             SCHOOL: [MessageHandler(text_only, got_school)],
             TEACHER: [MessageHandler(text_only, got_teacher)],
-            TEAM_COUNT: [CallbackQueryHandler(got_count, pattern=r"^cnt:[345]$")],
+            TEAM_COUNT: [CallbackQueryHandler(got_count, pattern=r"^cnt:[345]$"),
+                         CallbackQueryHandler(review_back_cb, pattern=r"^rv:(back|edit)$")],
             NAMES: [MessageHandler(text_only, got_name)],
             TEAM_NAME: [CallbackQueryHandler(skip_team_name, pattern=r"^team:skip$"),
                         MessageHandler(text_only, got_team_name)],
-            DIST: [CallbackQueryHandler(dist_cb, pattern=r"^dist:(auto|manual)$")],
+            DIST: [CallbackQueryHandler(dist_cb, pattern=r"^dist:(auto|manual)$"),
+                  CallbackQueryHandler(review_back_cb, pattern=r"^rv:(back|edit)$")],
             MANUAL: [CallbackQueryHandler(manual_cb, pattern=r"^asg:\d$")],
-            PHONE: [MessageHandler(text_only, got_phone)],
-            RECEIPT: [MessageHandler(filters.PHOTO, got_receipt),
+            PHONE: [MessageHandler(text_only, got_phone),
+                    CallbackQueryHandler(review_back_cb, pattern=r"^rv:(back|edit)$")],
+            RECEIPT: [CallbackQueryHandler(edit_phone_cb, pattern=r"^edit:phone$"),
+                      CallbackQueryHandler(review_back_cb, pattern=r"^rv:(back|edit)$"),
+                      MessageHandler(filters.PHOTO, got_receipt),
                       MessageHandler(~filters.COMMAND, need_photo)],
             RECOVER: [MessageHandler(text_only, got_recover)],
+            REVIEW: [CallbackQueryHandler(
+                review_cb, pattern=r"^rv:(ok|gov|area|school|teacher|team|names|dist|count|topic)$")],
+            EDIT_FIELD: [MessageHandler(text_only, got_field), CallbackQueryHandler(review_back_cb, pattern=r"^rv:(back|edit)$")],
+            EDIT_NAME_PICK: [CallbackQueryHandler(pick_name_cb, pattern=r"^rn:\d$"), CallbackQueryHandler(review_back_cb, pattern=r"^rv:(back|edit)$")],
+            EDIT_NAME: [MessageHandler(text_only, got_new_name), CallbackQueryHandler(review_back_cb, pattern=r"^rv:(back|edit)$")],
         },
         fallbacks=[
             CommandHandler("start", start),
@@ -693,6 +984,7 @@ def main():
     app.add_handler(conv)
     app.add_handler(CommandHandler("admin", admin_cmd))
     app.add_handler(CallbackQueryHandler(admin_cb, pattern=r"^adm:"))
+    app.add_handler(CallbackQueryHandler(fs_check_cb, pattern=r"^fs:check$"))
     app.add_error_handler(on_error)
 
     log.info("Bot is running…")

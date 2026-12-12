@@ -135,6 +135,15 @@ def claim_generation(code: str) -> bool:
     return n == 1
 
 
+def reset_stuck() -> list:
+    """طلبات كانت قيد التوليد وتوقفت بسبب إعادة تشغيل البوت: نحولها لـ failed لتظهر لها إعادة المحاولة."""
+    codes = [r["code"] for r in _query("SELECT code FROM orders WHERE status='approved'")]
+    if codes:
+        _exec("UPDATE orders SET status='failed', updated_at=? WHERE status='approved'",
+              (int(time.time()),))
+    return codes
+
+
 def reject_order(code: str) -> bool:
     n = _exec(
         "UPDATE orders SET status='rejected', updated_at=? "

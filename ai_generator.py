@@ -11,9 +11,10 @@ from google.genai import types
 
 log = logging.getLogger("ai_generator")
 
-MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 MIN_AXIS_WORDS = 280      # الحد المقبول لكل محور (المطلوب 300+)
 MAX_ATTEMPTS = 3
+GEN_TIMEOUT = 180         # ثواني لكل محاولة توليد
 
 _client = None
 
@@ -197,14 +198,16 @@ async def generate_research(info: dict) -> dict:
         response_mime_type="application/json",
         temperature=0.7,
         max_output_tokens=32000,
-        thinking_config=types.ThinkingConfig(thinking_budget=1024),
     )
     best, best_score = None, -1
     last_error = None
     for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
-            resp = await _get_client().aio.models.generate_content(
-                model=MODEL, contents=prompt, config=config
+            resp = await asyncio.wait_for(
+                _get_client().aio.models.generate_content(
+                    model=MODEL, contents=prompt, config=config
+                ),
+                timeout=GEN_TIMEOUT,
             )
             result = _normalize(_parse(resp.text), info)
             score = _min_axis_words(result)

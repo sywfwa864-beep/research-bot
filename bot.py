@@ -29,6 +29,7 @@ from topics import SUBJECTS
 logging.basicConfig(
     format="%(asctime)s | %(levelname)s | %(name)s | %(message)s", level=logging.INFO
 )
+logging.getLogger("httpx").setLevel(logging.WARNING)  # حتى لا يظهر توكن البوت في اللوج
 log = logging.getLogger("bot")
 
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
@@ -637,8 +638,21 @@ def main():
         raise SystemExit("TELEGRAM_BOT_TOKEN غير مضبوط")
     db.init_db()
     os.makedirs(OUT_DIR, exist_ok=True)
+    stuck = db.reset_stuck()
 
-    app = Application.builder().token(TOKEN).build()
+    async def post_init(application: Application):
+        if stuck and ADMIN_ID:
+            try:
+                await application.bot.send_message(
+                    ADMIN_ID,
+                    "⚠️ تمت إعادة تشغيل البوت أثناء توليد هذه الطلبات: "
+                    + "، ".join(stuck)
+                    + "\nأرسل /admin ثم كود الطلب واضغط 🔁 إعادة المحاولة.",
+                )
+            except TelegramError:
+                pass
+
+    app = Application.builder().token(TOKEN).post_init(post_init).build()
     text_only = filters.TEXT & ~filters.COMMAND
 
     conv = ConversationHandler(

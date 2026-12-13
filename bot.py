@@ -13,11 +13,13 @@ from telegram.constants import ParseMode
 from telegram.error import TelegramError
 from telegram.ext import (
     Application,
+    ApplicationHandlerStop,
     CallbackQueryHandler,
     CommandHandler,
     ContextTypes,
     ConversationHandler,
     MessageHandler,
+    TypeHandler,
     filters,
 )
 
@@ -849,9 +851,16 @@ async def admin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"⏳ طلبات معلقة: <b>{st['pending']}</b>\n"
             f"✅ طلبات مكتملة: <b>{st['done']}</b>\n"
         )
+        uc = db.user_counts()
+        text += f"👥 المستخدمون: <b>{uc['users']}</b> (محظور: {uc['banned']})\n"
         if st["failed"]:
             text += f"⚠️ طلبات فشل توليدها: <b>{st['failed']}</b>\n"
-        text += "\n🔎 للبحث: <code>/admin ORD-XXXXXX</code> أو <code>/admin 01xxxxxxxxx</code>"
+        text += (
+            "\n🔎 للبحث عن طلب: <code>/admin ORD-XXXXXX</code> أو <code>/admin 01xxxxxxxxx</code>\n"
+            "👥 المستخدمون: <code>/users</code>\n"
+            "👤 مستخدم: <code>/user ID</code> أو <code>/user @username</code>\n"
+            "🚫 حظر: <code>/ban ID</code>  |  ✅ فك: <code>/unban ID</code>"
+        )
         await say(update, context, text)
         return
     term = " ".join(context.args).translate(AR_DIGITS).strip()
@@ -865,6 +874,194 @@ async def admin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     for o in orders[:10]:
         await send_admin_card(context.bot, o)
+
+
+# ----------------------------------------------------------------------
+# تتبع المستخدمين والحظر وإدارتهم (للأدمن)
+# ----------------------------------------------------------------------
+def _tz():
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo("Africa/Cairo")
+    except Exception:  # noqa: BLE001
+        from datetime import timedelta, timezone
+        return timezone(timedelta(hours=2))
+
+
+def fmt_ts(ts) -> str:
+    if not ts:
+        return "—"
+    from datetime import datetime
+    return datetime.fromtimestamp(ts, _tz()).strftime("%Y-%m-%d %H:%M")
+
+
+def uname(u: dict) -> str:
+    n = " ".join(x for x in (u.get("first_name"), u.get("last_name")) if x).strip()
+    if n:
+        return n
+    return ("@" + u["username"]) if u.get("username") else str(u["user_id"])
+
+
+def user_link(u: dict) -> str:
+    return f'<a href="tg://user?id={u["user_id"]}">{e(uname(u))}</a>'
+
+
+async def track_user(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """يسجّل كل مستخدم، ويمنع المحظورين من أي تفاعل مع البوت."""
+    user = update.effective_user
+    if not user or user.is_bot:
+        return
+    db.upsert_user(user.id, user.username, user.first_name, user.last_name)
+    if user.id != ADMIN_ID and db.is_banned(user.id):
+        try:
+            if update.callback_query:
+                await update.callback_query.answer("🚫 تم حظرك من استخدام هذا البوت.", show_alert=True)
+            elif update.effective_message:
+                await update.effective_message.reply_text("🚫 تم حظرك من استخدام هذا البوت.")
+        except TelegramError:
+            pass
+        raise ApplicationHandlerStop
+
+
+USERS_PAGE = 15
+
+
+def users_page(page: int):
+    c = db.user_counts()
+    total = c["users"]
+    pages = max(1, (total + USERS_PAGE - 1) // USERS_PAGE)
+    page = max(0, min(page, pages - 1))
+    rows = db.list_users(page * USERS_PAGE, USERS_PAGE)
+    lines = []
+    for i, u in enumerate(rows, page * USERS_PAGE + 1):
+        un = f" @{e(u['username'])}" if u.get("username") else ""
+        ban = " 🚫" if u["banned"] else ""
+        lines.append(
+            f"{i}. {user_link(u)}{un}{ban}\n"
+            f"   🆔 <code>{u['user_id']}</code> | 🧾 {u['total']} (✅ {u['done'] or 0})"
+        )
+    text = (
+        f"👥 <b>المستخدمون:</b> {total} (محظور: {c['banned']})\n"
+        f"صفحة {page + 1}/{pages}\n\n"
+        + ("\n".join(lines) if lines else "لا يوجد مستخدمون بعد.")
+        + "\n\nلتفاصيل مستخدم: <code>/user ID</code>"
+    )
+    nav = []
+    if page > 0:
+        nav.append(Btn("◀️ السابق", callback_data=f"usr:p:{page - 1}"))
+    if page < pages - 1:
+        nav.append(Btn("التالي ▶️", callback_data=f"usr:p:{page + 1}"))
+    return text, (Markup([nav]) if nav else None)
+
+
+def user_card(u: dict):
+    st = db.user_order_stats(u["user_id"])
+    total = sum(st.values())
+    pending = st.get("pending", 0) + st.get("approved", 0)
+    un = f"@{e(u['username'])}" if u.get("username") else "—"
+    state = "🚫 محظور" if u["banned"] else "✅ نشط"
+    text = (
+        f"👤 <b>{user_link(u)}</b>\n"
+        f"🆔 <code>{u['user_id']}</code>\n"
+        f"🔗 اليوزر: {un}\n"
+        f"📅 أول دخول: {fmt_ts(u['first_seen'])}\n"
+        f"⏱️ آخر نشاط: {fmt_ts(u['last_seen'])}\n"
+        f"الحالة: {state}\n"
+        f"🧾 <b>الأبحاث:</b> {total} طلب — ✅ مكتمل {st.get('done', 0)} | ⏳ معلق {pending} | "
+        f"❌ مرفوض {st.get('rejected', 0)} | ⚠️ فشل {st.get('failed', 0)}"
+    )
+    if u["banned"]:
+        kb = Markup([[Btn("✅ فك الحظر", callback_data=f"usr:unban:{u['user_id']}")]])
+    else:
+        kb = Markup([[Btn("🚫 حظر", callback_data=f"usr:ban:{u['user_id']}")]])
+    return text, kb
+
+
+def resolve_user(term: str):
+    term = term.strip().translate(AR_DIGITS)
+    if re.fullmatch(r"\d{5,}", term):
+        return db.get_user(int(term))
+    return db.find_user(term)
+
+
+async def users_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ADMIN_ID:
+        return
+    page = 0
+    if context.args and context.args[0].isdigit():
+        page = max(0, int(context.args[0]) - 1)
+    text, kb = users_page(page)
+    await say(update, context, text, kb)
+
+
+async def user_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ADMIN_ID:
+        return
+    if not context.args:
+        await say(update, context, "الاستخدام: <code>/user ID</code> أو <code>/user @username</code>")
+        return
+    u = resolve_user(" ".join(context.args))
+    if not u:
+        await say(update, context, "لا يوجد مستخدم بهذه البيانات (يظهر هنا فقط من دخل البوت).")
+        return
+    text, kb = user_card(u)
+    await say(update, context, text, kb)
+
+
+async def _ban_common(update, context, flag: bool):
+    if update.effective_user.id != ADMIN_ID:
+        return
+    if not context.args:
+        cmd = "ban" if flag else "unban"
+        await say(update, context, f"الاستخدام: <code>/{cmd} ID</code> أو <code>/{cmd} @username</code>")
+        return
+    u = resolve_user(" ".join(context.args))
+    if not u:
+        await say(update, context, "لا يوجد مستخدم بهذه البيانات.")
+        return
+    if u["user_id"] == ADMIN_ID:
+        await say(update, context, "لا يمكن حظر الأدمن.")
+        return
+    db.set_banned(u["user_id"], flag)
+    text, kb = user_card(db.get_user(u["user_id"]))
+    await say(update, context, ("🚫 تم الحظر.\n\n" if flag else "✅ تم فك الحظر.\n\n") + text, kb)
+
+
+async def ban_cmd(update, context):
+    await _ban_common(update, context, True)
+
+
+async def unban_cmd(update, context):
+    await _ban_common(update, context, False)
+
+
+async def usr_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    if q.from_user.id != ADMIN_ID:
+        await q.answer("غير مصرح", show_alert=True)
+        return
+    parts = q.data.split(":")
+    action = parts[1]
+    try:
+        if action == "p":
+            text, kb = users_page(int(parts[2]))
+            await q.answer()
+            await q.edit_message_text(text, parse_mode=H, reply_markup=kb, disable_web_page_preview=True)
+            return
+        uid = int(parts[2])
+        if uid == ADMIN_ID:
+            await q.answer("لا يمكن حظر الأدمن", show_alert=True)
+            return
+        db.set_banned(uid, action == "ban")
+        u = db.get_user(uid)
+        if not u:
+            await q.answer("المستخدم غير موجود", show_alert=True)
+            return
+        await q.answer("🚫 تم الحظر" if action == "ban" else "✅ تم فك الحظر")
+        text, kb = user_card(u)
+        await q.edit_message_text(text, parse_mode=H, reply_markup=kb, disable_web_page_preview=True)
+    except TelegramError as exc:
+        log.warning("usr_cb: %s", exc)
 
 
 # ----------------------------------------------------------------------
@@ -985,8 +1182,14 @@ def main():
         ],
         allow_reentry=True,
     )
+    app.add_handler(TypeHandler(Update, track_user), group=-1)
     app.add_handler(conv)
     app.add_handler(CommandHandler("admin", admin_cmd))
+    app.add_handler(CommandHandler("users", users_cmd))
+    app.add_handler(CommandHandler("user", user_cmd))
+    app.add_handler(CommandHandler("ban", ban_cmd))
+    app.add_handler(CommandHandler("unban", unban_cmd))
+    app.add_handler(CallbackQueryHandler(usr_cb, pattern=r"^usr:"))
     app.add_handler(CallbackQueryHandler(admin_cb, pattern=r"^adm:"))
     app.add_handler(CallbackQueryHandler(fs_check_cb, pattern=r"^fs:check$"))
     app.add_error_handler(on_error)

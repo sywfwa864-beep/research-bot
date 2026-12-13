@@ -33,6 +33,13 @@ CREATE TABLE IF NOT EXISTS orders (
 CREATE INDEX IF NOT EXISTS idx_orders_phone ON orders(phone);
 CREATE INDEX IF NOT EXISTS idx_orders_receipt ON orders(receipt_unique_id);
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
+
+CREATE TABLE IF NOT EXISTS users (
+    user_id INTEGER PRIMARY KEY,
+    username TEXT, first_name TEXT, last_name TEXT,
+    first_seen INTEGER, last_seen INTEGER,
+    banned INTEGER DEFAULT 0, banned_at INTEGER
+);
 """
 
 _ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -70,6 +77,12 @@ def init_db():
         cols = [r["name"] for r in conn.execute("PRAGMA table_info(orders)").fetchall()]
         if "oral_path" not in cols:  # قاعدة قديمة من إصدار سابق
             conn.execute("ALTER TABLE orders ADD COLUMN oral_path TEXT")
+        # تعبئة جدول المستخدمين من الطلبات القديمة (لمن استخدم البوت قبل إضافة التتبع)
+        conn.execute(
+            "INSERT OR IGNORE INTO users (user_id, username, first_name, last_name, first_seen, last_seen) "
+            "SELECT user_id, MAX(username), '', '', MIN(created_at), MAX(created_at) "
+            "FROM orders GROUP BY user_id"
+        )
         conn.commit()
 
 
@@ -177,3 +190,63 @@ def stats() -> dict:
         "failed": count("failed"),
         "rejected": count("rejected"),
     }
+
+
+# ----------------------------------------------------------------------
+# المستخدمون والحظر
+# ----------------------------------------------------------------------
+def upsert_user(user_id: int, username, first_name, last_name):
+    now = int(time.time())
+    _exec(
+        """INSERT INTO users (user_id, username, first_name, last_name, first_seen, last_seen)
+           VALUES (?,?,?,?,?,?)
+           ON CONFLICT(user_id) DO UPDATE SET
+             username=excluded.username, first_name=excluded.first_name,
+             last_name=excluded.last_name, last_seen=excluded.last_seen""",
+        (user_id, username, first_name, last_name, now, now),
+    )
+
+
+def is_banned(user_id: int) -> bool:
+    rows = _query("SELECT banned FROM users WHERE user_id=?", (user_id,))
+    return bool(rows and rows[0]["banned"])
+
+
+def set_banned(user_id: int, flag: bool) -> bool:
+    n = _exec(
+        "UPDATE users SET banned=?, banned_at=? WHERE user_id=?",
+        (1 if flag else 0, int(time.time()) if flag else None, user_id),
+    )
+    return n == 1
+
+
+def get_user(user_id: int):
+    rows = _query("SELECT * FROM users WHERE user_id=?", (user_id,))
+    return rows[0] if rows else None
+
+
+def find_user(username: str):
+    rows = _query("SELECT * FROM users WHERE lower(username)=lower(?)", (username.lstrip("@"),))
+    return rows[0] if rows else None
+
+
+def user_counts() -> dict:
+    total = _query("SELECT COUNT(*) AS c FROM users")[0]["c"]
+    banned = _query("SELECT COUNT(*) AS c FROM users WHERE banned=1")[0]["c"]
+    return {"users": total, "banned": banned}
+
+
+def list_users(offset: int, limit: int):
+    return _query(
+        """SELECT u.*, COALESCE(o.total,0) AS total, COALESCE(o.done,0) AS done
+           FROM users u
+           LEFT JOIN (SELECT user_id, COUNT(*) AS total, SUM(status='done') AS done
+                      FROM orders GROUP BY user_id) o ON o.user_id = u.user_id
+           ORDER BY u.first_seen DESC LIMIT ? OFFSET ?""",
+        (limit, offset),
+    )
+
+
+def user_order_stats(user_id: int) -> dict:
+    rows = _query("SELECT status, COUNT(*) AS c FROM orders WHERE user_id=? GROUP BY status", (user_id,))
+    return {r["status"]: r["c"] for r in rows}

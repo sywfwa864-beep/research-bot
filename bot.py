@@ -823,7 +823,11 @@ async def _process_order_inner(app: Application, code: str):
         if not sent:
             raise RuntimeError("تعذر إرسال الملفات للطالب")
         db.set_status(code, "done")
-        await app.bot.send_message(ADMIN_ID, f"✅ تم توليد وإرسال البحث {code} للطالب.")
+        wc = content.get("word_count")
+        await app.bot.send_message(
+            ADMIN_ID,
+            f"✅ تم توليد وإرسال البحث {code} للطالب." + (f" (حوالي {wc} كلمة)" if wc else ""),
+        )
     except Exception as exc:  # noqa: BLE001
         log.exception("process_order(%s) failed", code)
         db.set_status(code, "failed")

@@ -781,6 +781,8 @@ async def send_files(bot, chat_id: int, code: str, caption: str = None) -> bool:
 
 
 GEN_CONCURRENCY = max(1, int(os.getenv("GEN_CONCURRENCY", "2") or 2))
+AUTO_RETRIES = max(1, int(os.getenv("AUTO_RETRIES", "3") or 3))        # محاولات تلقائية عند ضغط جوجل
+AUTO_RETRY_WAIT = max(30, int(os.getenv("AUTO_RETRY_WAIT", "180") or 180))  # ثواني بين المحاولات
 _gen_sem = None
 
 
@@ -809,7 +811,25 @@ async def _process_order_inner(app: Application, code: str):
     o = db.get_order(code)
     info = build_info(o)
     try:
-        content = await ai_generator.generate_research(info)
+        content = None
+        for attempt in range(1, AUTO_RETRIES + 1):
+            try:
+                content = await ai_generator.generate_research(info)
+                break
+            except Exception as exc:  # noqa: BLE001
+                if attempt >= AUTO_RETRIES or not ai_generator.is_transient_error(exc):
+                    raise
+                log.warning("%s: ضغط على جوجل، إعادة تلقائية %d/%d", code, attempt, AUTO_RETRIES)
+                try:
+                    await app.bot.send_message(
+                        ADMIN_ID,
+                        f"⏳ {code}: جوجل مزدحمة. سأعيد المحاولة تلقائياً بعد "
+                        f"{AUTO_RETRY_WAIT // 60} دقائق (المحاولة {attempt + 1}/{AUTO_RETRIES}). "
+                        "الأجزاء المكتملة محفوظة ولن تضيع.",
+                    )
+                except TelegramError:
+                    pass
+                await asyncio.sleep(AUTO_RETRY_WAIT)
         docx_path, pdf_path, oral_path = await asyncio.to_thread(
             doc_builder.build_documents, info, content, OUT_DIR
         )

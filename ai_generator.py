@@ -21,15 +21,48 @@ log = logging.getLogger("ai_generator")
 MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "")
 GEN_TIMEOUT = 180
-MAX_CALL_ATTEMPTS = 6
+MAX_CALL_ATTEMPTS = 8
 PARALLEL = max(1, int(os.getenv("GEMINI_PARALLEL", "3") or 3))
 
 # طول متن البحث (مقدمة + محاور + تطبيقي + خاتمة + توصيات) المطلوب 3000-5000 مع هامش أمان
 MIN_TOTAL = 3300
 MAX_TOTAL = 4800
 
+DATA_DIR = os.getenv("DATA_DIR", "./data")
 _client = None
 _api_sem = None
+
+
+def _cache_path(code: str) -> str:
+    return os.path.join(DATA_DIR, "partial", f"{code}.json")
+
+
+def _load_cache(code: str) -> dict:
+    try:
+        with open(_cache_path(code), encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _save_cache(code: str, cache: dict):
+    try:
+        path = _cache_path(code)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(cache, f, ensure_ascii=False)
+        os.replace(tmp, path)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("تعذر حفظ كاش %s: %s", code, exc)
+
+
+def _clear_cache(code: str):
+    try:
+        os.remove(_cache_path(code))
+    except OSError:
+        pass
+
 
 
 def _get_client():
@@ -80,6 +113,10 @@ def _is_transient(exc: Exception) -> bool:
     )
 
 
+def is_transient_error(exc: Exception) -> bool:
+    return _is_transient(exc)
+
+
 async def _call_json(prompt: str, tag: str, max_tokens: int = 8000) -> dict:
     config = types.GenerateContentConfig(
         response_mime_type="application/json",
@@ -105,7 +142,7 @@ async def _call_json(prompt: str, tag: str, max_tokens: int = 8000) -> dict:
             if transient:
                 transient_fails += 1
             log.warning("%s attempt %d failed: %s", tag, attempt, exc)
-            await asyncio.sleep(min(15 * attempt, 75) if transient else 3 * attempt)
+            await asyncio.sleep(min(15 * attempt, 90) if transient else 3 * attempt)
     raise RuntimeError(f"فشل طلب التوليد ({tag}): {last}")
 
 
@@ -311,14 +348,31 @@ async def _rebalance(info: dict, r: dict):
 
 
 async def generate_research(info: dict) -> dict:
+    code = info["code"]
+    cache = _load_cache(code)   # أجزاء اكتملت في محاولة سابقة فلا نعيد كتابتها
+    if cache:
+        log.info("%s: استئناف من الكاش (%s)", code, ", ".join(sorted(cache)))
+
+    async def axis_task(i: int) -> list:
+        key = f"axis{i}"
+        if key not in cache:
+            cache[key] = await _gen_axis(info, i)
+            _save_cache(code, cache)
+        return cache[key]
+
+    async def part_task(key: str, prompt: str, max_tokens: int) -> dict:
+        if key not in cache:
+            cache[key] = await _call_json(prompt, f"{code}-{key}", max_tokens=max_tokens)
+            _save_cache(code, cache)
+        return cache[key]
+
     # 1) المحاور الخمسة بالتوازي (يحدّ _sem عدد الطلبات المتزامنة)
-    axes = await asyncio.gather(*[_gen_axis(info, i) for i in range(5)])
-    axes = list(axes)
+    axes = list(await asyncio.gather(*[axis_task(i) for i in range(5)]))
 
     # 2) باقي الأجزاء + دليل المناقشة بالتوازي
     frame_raw, oral_raw = await asyncio.gather(
-        _call_json(_frame_prompt(info, axes), f"{info['code']}-frame", max_tokens=9000),
-        _call_json(_oral_prompt(info, axes), f"{info['code']}-oral", max_tokens=8000),
+        part_task("frame", _frame_prompt(info, axes), 9000),
+        part_task("oral", _oral_prompt(info, axes), 8000),
     )
     applied = frame_raw.get("applied") or {}
     result = {
@@ -334,10 +388,16 @@ async def generate_research(info: dict) -> dict:
         "oral": _normalize_oral(oral_raw, info),
     }
     if not result["intro"] or not result["conclusion"] or not result["applied"]["paragraphs"]:
+        cache.pop("frame", None)
+        _save_cache(code, cache)
         raise RuntimeError("أجزاء ناقصة في الرد (مقدمة/خاتمة/تطبيقي)")
 
-    # 3) ضبط الطول الكلي 3000-5000 كلمة
-    await _rebalance(info, result)
+    # 3) ضبط الطول الكلي 3000-5000 كلمة (لو فشل الضبط لا نفقد البحث)
+    try:
+        await _rebalance(info, result)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("%s: تعذر ضبط الطول: %s", code, exc)
     result["word_count"] = _body_words(result)
-    log.info("%s: total body words = %d", info["code"], result["word_count"])
+    log.info("%s: total body words = %d", code, result["word_count"])
+    _clear_cache(code)
     return result

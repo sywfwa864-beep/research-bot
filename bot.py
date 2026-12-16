@@ -7,6 +7,7 @@ import logging
 import os
 import random
 import re
+from urllib.parse import quote
 
 from telegram import InlineKeyboardButton as Btn, InlineKeyboardMarkup as Markup, Update
 from telegram.constants import ParseMode
@@ -38,6 +39,7 @@ TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 ADMIN_ID = int(os.getenv("ADMIN_CHAT_ID", "0") or 0)
 VODA = os.getenv("VODAFONE_CASH_NUMBER", "01039242343")
 PRICE = int(os.getenv("PRICE_EGP", "30"))
+REFERRAL_AUTO_APPROVE = os.getenv("REFERRAL_AUTO_APPROVE", "1") != "0"  # الطلب المجانى يبدأ توليده تلقائياً
 OUT_DIR = os.path.join(db.DATA_DIR, "outputs")
 
 (MENU, SUBJECT, TOPIC, GOV, AREA, SCHOOL, TEACHER, TEAM_COUNT, NAMES,
@@ -156,13 +158,156 @@ async def missing_subs(bot, user_id: int) -> list:
     return missing
 
 
+# ----------------------------------------------------------------------
+# الإحالات: كل 2 مدعوين (دخلوا + اشتركوا + اشتروا بحثاً وتم قبول طلبهم) = بحث مجاني
+# ----------------------------------------------------------------------
+PER = db.REFERRALS_PER_CREDIT
+
+
+async def referral_joined(bot, user_id: int):
+    """المدعو اجتاز الاشتراك الإجباري: ننبّه صاحب الرابط (لم تُحتسب النقطة بعد)."""
+    rid = db.mark_joined(user_id)
+    if not rid:
+        return
+    u = db.get_user(user_id) or {"user_id": user_id}
+    try:
+        await bot.send_message(
+            rid,
+            f"👋 انضم <b>{e(uname(u))}</b> عن طريق رابطك واشترك في القنوات.\n"
+            f"ستُحتسب لك نقطة عندما يشتري بحثاً ويتم قبول طلبه ({PER} نقاط = بحث مجاني).",
+            parse_mode=H,
+        )
+    except TelegramError:
+        pass
+
+
+async def referral_purchase(bot, order: dict):
+    """طلب مدفوع اتقبل: لو صاحبه جاي عن طريق رابط إحالة نحتسب له النقطة."""
+    if order.get("free"):
+        return
+    res = db.validate_referral(order["user_id"], order.get("phone", ""))
+    if not res:
+        return
+    status, rid = res
+    u = db.get_user(order["user_id"]) or {"user_id": order["user_id"]}
+    if status == "duplicate":
+        if ADMIN_ID:
+            try:
+                await bot.send_message(
+                    ADMIN_ID,
+                    f"⚠️ إحالة لم تُحتسب: المستخدم {uname(u)} (ID {u['user_id']}) دفع من رقم "
+                    f"{order.get('phone')} المستخدم عند صاحب الرابط (ID {rid}) أو في إحالة أخرى له.",
+                )
+            except TelegramError:
+                pass
+        return
+    st = db.referral_stats(rid)
+    msg = (f"🎉 صديقك <b>{e(uname(u))}</b> اشترى بحثاً وتم قبول طلبه!\n"
+           f"📊 نقاطك للفرصة القادمة: {st['valid'] % PER}/{PER}")
+    if st["valid"] % PER == 0:
+        msg += "\n🎁 <b>حصلت على فرصة بحث مجاني!</b> ستجدها زراً في صفحة الدفع عند عمل بحث جديد."
+    try:
+        await bot.send_message(rid, msg, parse_mode=H)
+    except TelegramError:
+        pass
+
+
+def ref_link(context, user_id: int) -> str:
+    return f"https://t.me/{context.bot.username}?start=ref_{user_id}"
+
+
+async def ref_show(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    st = db.referral_stats(user.id)
+    link = ref_link(context, user.id)
+    text = (
+        "🎁 <b>برنامج الإحالة: بحث مجاني</b>\n\n"
+        f"كل <b>{PER}</b> من أصحابك يدخلوا البوت من رابطك ويشتركوا في القنوات ويشتروا بحثاً "
+        "ويتم قبول طلبهم = <b>بحث مجاني</b> لك في أي مادة.\n\n"
+        f"🔗 رابطك:\n<code>{e(link)}</code>\n\n"
+        f"✅ إحالات محتسبة: <b>{st['valid']}</b> | نقاطك للفرصة القادمة: <b>{st['valid'] % PER}/{PER}</b>\n"
+        f"🛒 دخلوا واشتركوا ولم يشتروا بعد: {st['joined']}\n"
+        f"⏳ دخلوا ولم يشتركوا بعد: {st['pending']}\n"
+        f"🎟️ فرص مجانية متاحة: <b>{st['credits']}</b>\n\n"
+        "ملاحظة: تُحتسب الإحالة فقط لمن يدخل البوت لأول مرة، ويشترك في القنوات، "
+        "ويشتري بحثاً بنفسه من رقم تحويل مختلف عن رقمك."
+    )
+    share = ("https://t.me/share/url?url=" + quote(link, safe="") + "&text="
+             + quote("🎓 احصل على بحثك الرسمي جاهز (Word + PDF) من هذا البوت", safe=""))
+    kb = Markup([[Btn("📤 مشاركة رابطك", url=share)]])
+    await say(update, context, text, kb)
+
+
+async def ref_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    await q.answer()
+    if not await gate(update, context):
+        return
+    await ref_show(update, context)
+
+
+async def ref_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await gate(update, context):
+        return
+    await ref_show(update, context)
+
+
+async def use_free_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """استخدام فرصة مجانية بدل الدفع."""
+    q = update.callback_query
+    await q.answer()
+    await strip_kb(q)
+    ud = context.user_data
+    if "students" not in ud or "assignments" not in ud:
+        await say(update, context, "انتهت الجلسة. أرسل /start للبدء من جديد.")
+        return ConversationHandler.END
+    user = update.effective_user
+    if not db.use_credit(user.id):
+        await say(update, context, "⚠️ لا يوجد لديك رصيد مجاني الآن.")
+        return PHONE
+    try:
+        code = db.create_order(dict(
+            user_id=user.id, chat_id=update.effective_chat.id, username=user.username,
+            subject=ud["subject"], topic_idx=ud["topic_idx"], governorate=ud["gov"],
+            area=ud["area"], school=ud["school"], teacher=ud["teacher"],
+            students=ud["students"], team_name=ud["team_name"], assignments=ud["assignments"],
+            phone="", receipt_file_id=None, receipt_unique_id=None, price=0, free=1,
+        ))
+    except Exception:  # noqa: BLE001
+        log.exception("فشل إنشاء الطلب المجاني")
+        db.refund_credit(user.id)
+        await say(update, context, "⚠️ حدث خطأ، لم يُخصم رصيدك. حاول مرة أخرى.")
+        return PHONE
+    ud.clear()
+    o = db.get_order(code)
+    if REFERRAL_AUTO_APPROVE and db.claim_generation(code):
+        await say(update, context,
+                  f"🎁 تم استخدام فرصتك المجانية! طلبك <code>{code}</code> قيد التجهيز، "
+                  "وسيصلك البحث هنا تلقائياً.\n💡 احتفظ بكود الطلب لاسترجاعه لاحقاً.")
+        try:
+            await context.bot.send_message(
+                ADMIN_ID, f"🎁 طلب مجاني (رصيد إحالة) {code} من {uname(db.get_user(user.id) or {'user_id': user.id})} "
+                          f"(ID {user.id}) — بدأ التوليد تلقائياً.")
+        except TelegramError:
+            pass
+        context.application.create_task(process_order(context.application, code))
+    else:
+        await say(update, context,
+                  f"🎁 تم استخدام فرصتك المجانية! طلبك <code>{code}</code> بانتظار موافقة الأدمن، "
+                  "وسيصلك البحث هنا فور التفعيل.\n💡 احتفظ بكود الطلب لاسترجاعه لاحقاً.")
+        await send_admin_card(context.bot, o)
+    return ConversationHandler.END
+
+
 async def gate(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
     """True = يقدر يكمل. False = أرسلنا له رسالة الاشتراك."""
     user = update.effective_user
     if not FORCE_SUB or user.id == ADMIN_ID:
+        await referral_joined(context.bot, user.id)
         return True
     missing = await missing_subs(context.bot, user.id)
     if not missing:
+        await referral_joined(context.bot, user.id)
         return True
     names = "\n".join(f"• {e(m['name'])}" for m in missing)
     rows = [[Btn(f"📢 {m['name']}", url=m["link"])] for m in missing if m["link"]]
@@ -227,6 +372,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     kb = Markup([
         [Btn("📝 إنشاء بحث جديد", callback_data="menu:new")],
         [Btn("📂 استرجاع أبحاثي السابقة", callback_data="menu:recover")],
+        [Btn("🎁 رابط الإحالة (بحث مجاني)", callback_data="menu:ref")],
     ])
     await say(update, context, text, kb)
     return MENU
@@ -494,7 +640,12 @@ async def show_review(update, context):
 
 
 async def go_pay(update, context):
-    kb = Markup([[Btn("✏️ تعديل بيانات البحث", callback_data="rv:edit")]])
+    st = db.referral_stats(update.effective_user.id)
+    rows = []
+    if st["credits"] > 0:
+        rows.append([Btn(f"🎁 استخدم فرصة مجانية (متاح {st['credits']})", callback_data="ref:use")])
+    rows.append([Btn("✏️ تعديل بيانات البحث", callback_data="rv:edit")])
+    kb = Markup(rows)
     await say(
         update, context,
         f"💳 للحصول على البحث كاملاً بصيغتي Word و PDF جاهزاً للطباعة، يرجى تحويل مبلغ "
@@ -684,12 +835,15 @@ async def send_admin_card(bot, o: dict):
         f"المعلم: {o['teacher']}\n"
         f"الفريق: {o['team_name']}\n"
         f"الطلاب: {'، '.join(o['students'])}\n"
-        f"المحوّل منه: {o['phone']}\n"
-        f"المبلغ: {o['price']} جنيه"
+        + ("🎁 طلب مجاني (رصيد إحالة)\n" if o.get("free") else f"المحوّل منه: {o['phone']}\n")
+        + f"المبلغ: {o['price']} جنيه"
     )[:1000]
     try:
-        await bot.send_photo(ADMIN_ID, o["receipt_file_id"], caption=caption,
-                             reply_markup=admin_kb(o))
+        if o.get("receipt_file_id"):
+            await bot.send_photo(ADMIN_ID, o["receipt_file_id"], caption=caption,
+                                 reply_markup=admin_kb(o))
+        else:
+            await bot.send_message(ADMIN_ID, caption, reply_markup=admin_kb(o))
     except TelegramError as exc:
         log.error("تعذر إرسال الطلب للأدمن (هل ضغط الأدمن Start على البوت؟): %s", exc)
 
@@ -724,6 +878,7 @@ async def admin_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await q.answer("جاري التوليد…")
         await edit_admin(q, "⚙️ تم القبول وجاري التوليد...")
         context.application.create_task(process_order(context.application, code))
+        await referral_purchase(context.bot, o)
     elif action == "no":
         if not db.reject_order(code):
             await q.answer("لا يمكن رفض هذا الطلب الآن", show_alert=True)
@@ -934,7 +1089,11 @@ async def track_user(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
     if not user or user.is_bot:
         return
-    db.upsert_user(user.id, user.username, user.first_name, user.last_name)
+    is_new = db.upsert_user(user.id, user.username, user.first_name, user.last_name)
+    if is_new and update.message and update.message.text:
+        m = re.match(r"^/start(?:@\w+)?\s+ref_(\d+)", update.message.text.strip())
+        if m:
+            db.add_referral(int(m.group(1)), user.id)
     if user.id != ADMIN_ID and db.is_banned(user.id):
         try:
             if update.callback_query:
@@ -993,6 +1152,12 @@ def user_card(u: dict):
         f"🧾 <b>الأبحاث:</b> {total} طلب — ✅ مكتمل {st.get('done', 0)} | ⏳ معلق {pending} | "
         f"❌ مرفوض {st.get('rejected', 0)} | ⚠️ فشل {st.get('failed', 0)}"
     )
+    rs = db.referral_stats(u["user_id"])
+    text += (f"\n🎁 إحالات: محتسبة {rs['valid']} | بانتظار الشراء {rs['joined']} | "
+             f"لم يشتركوا {rs['pending']} | غير محتسبة {rs['duplicate']} | رصيد مجاني {rs['credits']}")
+    by = db.referrer_of(u["user_id"])
+    if by:
+        text += f"\n👥 جاء عن طريق: <code>{by['referrer_id']}</code> ({by['status']})"
     if u["banned"]:
         kb = Markup([[Btn("✅ فك الحظر", callback_data=f"usr:unban:{u['user_id']}")]])
     else:
@@ -1184,9 +1349,11 @@ def main():
             DIST: [CallbackQueryHandler(dist_cb, pattern=r"^dist:(auto|manual)$"),
                   CallbackQueryHandler(review_back_cb, pattern=r"^rv:(back|edit)$")],
             MANUAL: [CallbackQueryHandler(manual_cb, pattern=r"^asg:\d$")],
-            PHONE: [MessageHandler(text_only, got_phone),
+            PHONE: [CallbackQueryHandler(use_free_cb, pattern=r"^ref:use$"),
+                    MessageHandler(text_only, got_phone),
                     CallbackQueryHandler(review_back_cb, pattern=r"^rv:(back|edit)$")],
             RECEIPT: [CallbackQueryHandler(edit_phone_cb, pattern=r"^edit:phone$"),
+                      CallbackQueryHandler(use_free_cb, pattern=r"^ref:use$"),
                       CallbackQueryHandler(review_back_cb, pattern=r"^rv:(back|edit)$"),
                       MessageHandler(filters.PHOTO, got_receipt),
                       MessageHandler(~filters.COMMAND, need_photo)],
@@ -1208,6 +1375,8 @@ def main():
     app.add_handler(TypeHandler(Update, track_user), group=-1)
     app.add_handler(conv)
     app.add_handler(CommandHandler("admin", admin_cmd))
+    app.add_handler(CommandHandler("ref", ref_cmd))
+    app.add_handler(CallbackQueryHandler(ref_cb, pattern=r"^menu:ref$"))
     app.add_handler(CommandHandler("users", users_cmd))
     app.add_handler(CommandHandler("user", user_cmd))
     app.add_handler(CommandHandler("ban", ban_cmd))

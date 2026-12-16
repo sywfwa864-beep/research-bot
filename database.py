@@ -34,6 +34,14 @@ CREATE INDEX IF NOT EXISTS idx_orders_phone ON orders(phone);
 CREATE INDEX IF NOT EXISTS idx_orders_receipt ON orders(receipt_unique_id);
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
 
+CREATE TABLE IF NOT EXISTS referrals (
+    referred_id INTEGER PRIMARY KEY,
+    referrer_id INTEGER,
+    status TEXT,
+    created_at INTEGER, valid_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_ref_referrer ON referrals(referrer_id, status);
+
 CREATE TABLE IF NOT EXISTS users (
     user_id INTEGER PRIMARY KEY,
     username TEXT, first_name TEXT, last_name TEXT,
@@ -77,6 +85,11 @@ def init_db():
         cols = [r["name"] for r in conn.execute("PRAGMA table_info(orders)").fetchall()]
         if "oral_path" not in cols:  # قاعدة قديمة من إصدار سابق
             conn.execute("ALTER TABLE orders ADD COLUMN oral_path TEXT")
+        if "free" not in cols:
+            conn.execute("ALTER TABLE orders ADD COLUMN free INTEGER DEFAULT 0")
+        ucols = [r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
+        if "credits_used" not in ucols:
+            conn.execute("ALTER TABLE users ADD COLUMN credits_used INTEGER DEFAULT 0")
         # تعبئة جدول المستخدمين من الطلبات القديمة (لمن استخدم البوت قبل إضافة التتبع)
         conn.execute(
             "INSERT OR IGNORE INTO users (user_id, username, first_name, last_name, first_seen, last_seen) "
@@ -108,16 +121,16 @@ def create_order(d: dict) -> str:
     _exec(
         """INSERT INTO orders (code,user_id,chat_id,username,subject,topic_idx,
             governorate,area,school,teacher,students,team_name,assignments,phone,
-            receipt_file_id,receipt_unique_id,price,status,created_at,updated_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            receipt_file_id,receipt_unique_id,price,status,created_at,updated_at,free)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (
             code, d["user_id"], d["chat_id"], d.get("username"),
             d["subject"], d["topic_idx"],
             d["governorate"], d["area"], d["school"], d["teacher"],
             json.dumps(d["students"], ensure_ascii=False), d["team_name"],
             json.dumps(d["assignments"]), d["phone"],
-            d["receipt_file_id"], d["receipt_unique_id"], d["price"],
-            "pending", now, now,
+            d.get("receipt_file_id"), d.get("receipt_unique_id"), d["price"],
+            "pending", now, now, d.get("free", 0),
         ),
     )
     return code
@@ -195,7 +208,9 @@ def stats() -> dict:
 # ----------------------------------------------------------------------
 # المستخدمون والحظر
 # ----------------------------------------------------------------------
-def upsert_user(user_id: int, username, first_name, last_name):
+def upsert_user(user_id: int, username, first_name, last_name) -> bool:
+    """يرجع True لو المستخدم جديد تماماً (أول مرة يدخل البوت)."""
+    existed = bool(_query("SELECT 1 FROM users WHERE user_id=?", (user_id,)))
     now = int(time.time())
     _exec(
         """INSERT INTO users (user_id, username, first_name, last_name, first_seen, last_seen)
@@ -205,6 +220,7 @@ def upsert_user(user_id: int, username, first_name, last_name):
              last_name=excluded.last_name, last_seen=excluded.last_seen""",
         (user_id, username, first_name, last_name, now, now),
     )
+    return not existed
 
 
 def is_banned(user_id: int) -> bool:
@@ -250,3 +266,100 @@ def list_users(offset: int, limit: int):
 def user_order_stats(user_id: int) -> dict:
     rows = _query("SELECT status, COUNT(*) AS c FROM orders WHERE user_id=? GROUP BY status", (user_id,))
     return {r["status"]: r["c"] for r in rows}
+
+
+# ----------------------------------------------------------------------
+# الإحالات: كل 2 من المدعوين (دخلوا + اشتركوا + اشتروا بحثاً وتم قبول طلبهم) = بحث مجاني
+# حالات الإحالة: pending (دخل فقط) -> joined (اشترك في القنوات) -> valid (طلب مدفوع مقبول)
+#                أو duplicate (نفس رقم الهاتف مستخدم عند صاحب الرابط/إحالة أخرى: لا تُحتسب)
+# ----------------------------------------------------------------------
+REFERRALS_PER_CREDIT = 2
+
+
+def add_referral(referrer_id: int, referred_id: int) -> bool:
+    """يسجّل إحالة (لمستخدم جديد فقط، ولا يُقبل رابط المستخدم نفسه أو المحظور)."""
+    if referrer_id == referred_id:
+        return False
+    ref = get_user(referrer_id)
+    if not ref or ref["banned"]:
+        return False
+    n = _exec(
+        "INSERT OR IGNORE INTO referrals (referred_id, referrer_id, status, created_at) "
+        "VALUES (?,?,'pending',?)",
+        (referred_id, referrer_id, int(time.time())),
+    )
+    return n == 1
+
+
+def mark_joined(referred_id: int):
+    """المدعو اشترك في القنوات. يرجع id صاحب الرابط لو تغيرت الحالة."""
+    rows = _query("SELECT referrer_id FROM referrals WHERE referred_id=? AND status='pending'",
+                  (referred_id,))
+    if not rows:
+        return None
+    n = _exec("UPDATE referrals SET status='joined' WHERE referred_id=? AND status='pending'",
+              (referred_id,))
+    return rows[0]["referrer_id"] if n == 1 else None
+
+
+def validate_referral(referred_id: int, phone: str):
+    """عند قبول طلب مدفوع للمدعو. يرجع (الحالة الجديدة، id صاحب الرابط) أو None."""
+    rows = _query("SELECT referrer_id FROM referrals WHERE referred_id=? AND status IN ('pending','joined')",
+                  (referred_id,))
+    if not rows:
+        return None
+    rid = rows[0]["referrer_id"]
+    phone = (phone or "").strip()
+    dup = False
+    if phone:
+        dup = bool(_query("SELECT 1 FROM orders WHERE user_id=? AND phone=? LIMIT 1", (rid, phone)))
+        if not dup:
+            dup = bool(_query(
+                """SELECT 1 FROM referrals r JOIN orders o ON o.user_id = r.referred_id
+                   WHERE r.referrer_id=? AND r.status='valid' AND o.phone=? AND o.free=0 LIMIT 1""",
+                (rid, phone)))
+    status = "duplicate" if dup else "valid"
+    n = _exec(
+        "UPDATE referrals SET status=?, valid_at=? WHERE referred_id=? AND status IN ('pending','joined')",
+        (status, int(time.time()), referred_id),
+    )
+    return (status, rid) if n == 1 else None
+
+
+def referrer_of(user_id: int):
+    rows = _query("SELECT referrer_id, status FROM referrals WHERE referred_id=?", (user_id,))
+    return rows[0] if rows else None
+
+
+def referral_stats(user_id: int) -> dict:
+    rows = _query("SELECT status, COUNT(*) AS c FROM referrals WHERE referrer_id=? GROUP BY status",
+                  (user_id,))
+    by = {r["status"]: r["c"] for r in rows}
+    valid = by.get("valid", 0)
+    u = get_user(user_id)
+    used = (u or {}).get("credits_used") or 0
+    return {
+        "valid": valid,
+        "joined": by.get("joined", 0),
+        "pending": by.get("pending", 0),
+        "duplicate": by.get("duplicate", 0),
+        "used": used,
+        "credits": max(0, valid // REFERRALS_PER_CREDIT - used),
+    }
+
+
+def use_credit(user_id: int) -> bool:
+    """يخصم فرصة مجانية واحدة بشكل ذري (يفشل لو لا يوجد رصيد)."""
+    n = _exec(
+        """UPDATE users SET credits_used = COALESCE(credits_used,0) + 1
+           WHERE user_id=?
+             AND (SELECT COUNT(*) FROM referrals WHERE referrer_id=? AND status='valid') / ?
+                 > COALESCE(credits_used,0)""",
+        (user_id, user_id, REFERRALS_PER_CREDIT),
+    )
+    return n == 1
+
+
+def refund_credit(user_id: int):
+    _exec("UPDATE users SET credits_used = MAX(0, COALESCE(credits_used,0) - 1) WHERE user_id=?",
+          (user_id,))

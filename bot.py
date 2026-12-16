@@ -62,6 +62,8 @@ TEAM_NAMES = {
            "فريق الباحثون الواعدون", "فريق أولو الألباب"],
     "en": ["The Inquirers", "Pioneers of Knowledge", "The Insight Team",
            "Bright Minds Research Team", "The Curious Collective"],
+    "ai": ["فريق مبرمجو المستقبل", "فريق عقول رقمية", "فريق رواد التقنية",
+           "فريق الخوارزميات الواعدة", "فريق بايت"],
     "hi": ["فريق أمناء الذاكرة الوطنية", "فريق رواة التاريخ", "فريق شهود العصر",
            "فريق مؤرخو المستقبل", "فريق حُماة الذاكرة"],
 }
@@ -244,6 +246,7 @@ def subject_kb(editing: bool = False):
         [Btn("📖 اللغة العربية", callback_data="sub:ar")],
         [Btn("🔤 اللغة الإنجليزية", callback_data="sub:en")],
         [Btn("🏛️ التاريخ الوطني", callback_data="sub:hi")],
+        [Btn("💻 البرمجة والذكاء الاصطناعي", callback_data="sub:ai")],
     ]
     if editing:
         rows.append([Btn("🔙 رجوع للمراجعة", callback_data="rv:back")])

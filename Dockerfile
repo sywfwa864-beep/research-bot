@@ -6,6 +6,7 @@ ENV PYTHONUNBUFFERED=1 \
 
 # مكتبات WeasyPrint + الخطوط العربية (Amiri و Noto) لضمان اتصال الحروف العربية في PDF
 RUN apt-get update && apt-get install -y --no-install-recommends \
+        libglib2.0-0 \
         libpango-1.0-0 \
         libpangoft2-1.0-0 \
         libharfbuzz-subset0 \

@@ -478,3 +478,17 @@ SUBJECTS = {
 
 def get_topic(subject: str, idx: int) -> dict:
     return SUBJECTS[subject]["topics"][idx]
+
+
+def get_curriculum(subject: str, idx: int) -> dict:
+    """يرجع بيانات الصلة بالمنهج ونواتج التعلم إن وُجدت في بيانات الموضوع.
+
+    الحقول اختيارية في doc_builder، لذلك يرجع قاموساً فارغاً للموضوعات
+    الحالية التي لا تحتوي على curriculum أو outcomes بدلاً من اختراع نص.
+    """
+    topic = get_topic(subject, idx)
+    return {
+        key: topic[key]
+        for key in ("curriculum", "outcomes")
+        if topic.get(key)
+    }

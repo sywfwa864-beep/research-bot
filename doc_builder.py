@@ -1110,7 +1110,7 @@ def build_pdf(info: dict, c: dict, path: str) -> dict:
                 f"<div class='callout'><p class='ct'>{_h(L['driving'])}</p><p>{_h(info['question'])}</p></div>"
                 + (f"<div class='callout'><p class='ct'>{_h(L['variables_title'])}</p><p>{_h(info['variables'])}</p></div>"
                    if info.get("variables") else "")
-                f"<h3 class='sub'>{_h(L['subq_h'])}</h3><ul class='bl'>{subq}</ul>"
+                + f"<h3 class='sub'>{_h(L['subq_h'])}</h3><ul class='bl'>{subq}</ul>"
                 + (f"<h3 class='sub'>{_h(L['objectives_h'])}</h3><ul class='bl'>"
                    + "".join(f"<li>{_h(o)}</li>" for o in objs) + "</ul>" if objs else "")
                 + "</section>")

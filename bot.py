@@ -27,7 +27,7 @@ from telegram.ext import (
 import ai_generator
 import database as db
 import doc_builder
-from topics import SUBJECTS
+from topics import SUBJECTS, get_curriculum
 
 logging.basicConfig(
     format="%(asctime)s | %(levelname)s | %(name)s | %(message)s", level=logging.INFO
@@ -64,6 +64,10 @@ TEAM_NAMES = {
            "فريق الباحثون الواعدون", "فريق أولو الألباب"],
     "en": ["The Inquirers", "Pioneers of Knowledge", "The Insight Team",
            "Bright Minds Research Team", "The Curious Collective"],
+    "math": ["فريق النمذجة الرياضية", "فريق المعادلة الذهبية", "فريق الرياضيين الواعدين",
+             "فريق نقطة الأصل", "فريق اللانهاية"],
+    "phys": ["فريق قوانين الطبيعة", "فريق الفيزيائيون الصغار", "فريق الطاقة المتجددة",
+             "فريق الموجة والجسيم", "فريق نيوتن"],
     "ai": ["فريق مبرمجو المستقبل", "فريق عقول رقمية", "فريق رواد التقنية",
            "فريق الخوارزميات الواعدة", "فريق بايت"],
     "hi": ["فريق أمناء الذاكرة الوطنية", "فريق رواة التاريخ", "فريق شهود العصر",
@@ -271,6 +275,7 @@ async def use_free_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
             subject=ud["subject"], topic_idx=ud["topic_idx"], governorate=ud["gov"],
             area=ud["area"], school=ud["school"], teacher=ud["teacher"],
             students=ud["students"], team_name=ud["team_name"], assignments=ud["assignments"],
+        pages=ud.get("pages", 25),
             phone="", receipt_file_id=None, receipt_unique_id=None, price=0, free=1,
         ))
     except Exception:  # noqa: BLE001
@@ -351,7 +356,9 @@ def build_info(o: dict) -> dict:
         topic_title=t["title"], question=t["question"], axes=t["axes"],
         governorate=o["governorate"], area=o["area"], school=o["school"],
         teacher=o["teacher"], students=o["students"], team_name=o["team_name"],
-        assignments=o["assignments"],
+        assignments=o["assignments"], pages=o.get("pages") or 25,
+        axis_notes=t.get("notes"), variables=t.get("variables"),
+        **get_curriculum(o["subject"], o["topic_idx"]),
     )
 
 
@@ -393,6 +400,8 @@ def subject_kb(editing: bool = False):
         [Btn("🔤 اللغة الإنجليزية", callback_data="sub:en")],
         [Btn("🏛️ التاريخ الوطني", callback_data="sub:hi")],
         [Btn("💻 البرمجة والذكاء الاصطناعي", callback_data="sub:ai")],
+        [Btn("🔢 الرياضيات", callback_data="sub:math")],
+        [Btn("⚛️ الفيزياء", callback_data="sub:phys")],
     ]
     if editing:
         rows.append([Btn("🔙 رجوع للمراجعة", callback_data="rv:back")])
@@ -607,7 +616,8 @@ def review_kb():
          Btn("🏷️ اسم الفريق", callback_data="rv:team")],
         [Btn("👥 أسماء الطلاب", callback_data="rv:names"),
          Btn("📋 توزيع المحاور", callback_data="rv:dist")],
-        [Btn("🔢 عدد الأفراد", callback_data="rv:count")],
+        [Btn("🔢 عدد الأفراد", callback_data="rv:count"),
+         Btn("📄 عدد الصفحات", callback_data="rv:pages")],
     ])
 
 
@@ -630,7 +640,8 @@ async def show_review(update, context):
         f"📚 المادة: {e(s['name'])}\n"
         f"🎯 الموضوع: <b>{e(t['title'])}</b>\n"
         f"🏷️ الفريق: {e(ud['team_name'])}\n"
-        f"👨‍🏫 المعلم المشرف: {e(ud['teacher'])}\n\n"
+        f"👨‍🏫 المعلم المشرف: {e(ud['teacher'])}\n"
+        f"📄 عدد صفحات البحث: <b>{ud.get('pages', 25)}</b>\n\n"
         f"👥 <b>أعضاء الفريق</b>\n{students}\n\n"
         "📋 <b>جدول توزيع المهام</b>\n"
         f"{tasks}"
@@ -681,6 +692,9 @@ async def review_cb(update, context):
         rows.append([Btn("↩️ إلغاء والرجوع للمراجعة", callback_data="rv:back")])
         await say(update, context, "👥 اختر الطالب الذي تريد تعديل اسمه:", Markup(rows))
         return EDIT_NAME_PICK
+    if action == "pages":
+        ud["pages"] = 16 if ud.get("pages", 25) == 25 else 25
+        return await show_review(update, context)
     if action == "dist":
         return await ask_dist(update, context)
     if action == "count":
@@ -791,6 +805,7 @@ async def got_receipt(update, context):
         subject=ud["subject"], topic_idx=ud["topic_idx"], governorate=ud["gov"],
         area=ud["area"], school=ud["school"], teacher=ud["teacher"],
         students=ud["students"], team_name=ud["team_name"], assignments=ud["assignments"],
+        pages=ud.get("pages", 25),
         phone=ud["phone"], receipt_file_id=photo.file_id,
         receipt_unique_id=photo.file_unique_id, price=PRICE,
     ))
@@ -821,41 +836,76 @@ def admin_kb(o: dict):
     return None
 
 
+def _admin_caption(o: dict) -> str:
+    """نص كارت الأدمن (HTML) وأول سطر فيه صاحب الحساب. الطول الظاهر أقل من 900 حرف
+    ليتّسع لسطر الحالة عند التعديل (حد تليجرام 1024)."""
+    t = topic_of(o)
+    s_ = SUBJECTS[o["subject"]]
+    u = db.get_user(o["user_id"]) or {"user_id": o["user_id"], "username": o.get("username"),
+                                      "first_name": "", "last_name": ""}
+    name = uname(u)
+    un = f" @{u['username']}" if u.get("username") else ""
+    stats = db.user_order_stats(o["user_id"])
+    total, done = sum(stats.values()), stats.get("done", 0)
+
+    def build(topic_len, students_full, school_full):
+        students = "، ".join(o["students"]) if students_full else f"{len(o['students'])} طلاب"
+        school = (f"{o['school']} ({o['governorate']} - {o['area']})" if school_full else o["school"])
+        topic = t["title"] if len(t["title"]) <= topic_len else t["title"][:topic_len] + "…"
+        pay = "🎁 طلب مجاني (رصيد إحالة)" if o.get("free") else f"المحوّل منه: {o['phone']}"
+        # (نص عادي، HTML) لكل سطر
+        rows = [
+            (f"🧾 طلب {o['code']} — {STATUS_AR.get(o['status'], o['status'])}",) * 2,
+            (f"👤 الحساب: {name}{un}",
+             f"👤 <b>الحساب:</b> <a href=\"tg://user?id={o['user_id']}\">{e(name)}</a>{e(un)}"),
+            (f"🆔 ID: {o['user_id']}", f"🆔 <b>ID:</b> <code>{o['user_id']}</code>"),
+            (f"📚 طلباته: {total} (مكتمل {done})",) * 2,
+            (f"المادة: {s_['name']}",) * 2,
+            (f"الموضوع: {topic}",) * 2,
+            (f"المدرسة: {school}",) * 2,
+            (f"المعلم: {o['teacher']}",) * 2,
+            (f"الفريق: {o['team_name']}",) * 2,
+            (f"الصفحات المطلوبة: {o.get('pages') or 25}",) * 2,
+            (f"الطلاب: {students}",) * 2,
+            (pay,) * 2,
+            (f"المبلغ: {o['price']} جنيه",) * 2,
+        ]
+        plain = "\n".join(r[0] for r in rows)
+        html_ = "\n".join(r[1] if len(r) > 1 and r[1] is not r[0] else e(r[0]) for r in rows)
+        return plain, html_
+
+    for args in ((90, True, True), (60, True, True), (60, False, True), (40, False, False)):
+        plain, html_ = build(*args)
+        if len(plain) <= 880:
+            return html_
+    return html_
+
+
 async def send_admin_card(bot, o: dict):
     if not ADMIN_ID:
         log.error("ADMIN_CHAT_ID غير مضبوط")
         return
-    t = topic_of(o)
-    s = SUBJECTS[o["subject"]]
-    caption = (
-        f"🧾 طلب {o['code']} — {STATUS_AR.get(o['status'], o['status'])}\n"
-        f"المادة: {s['name']}\n"
-        f"الموضوع: {t['title']}\n"
-        f"المدرسة: {o['school']} ({o['governorate']} - {o['area']})\n"
-        f"المعلم: {o['teacher']}\n"
-        f"الفريق: {o['team_name']}\n"
-        f"الطلاب: {'، '.join(o['students'])}\n"
-        + ("🎁 طلب مجاني (رصيد إحالة)\n" if o.get("free") else f"المحوّل منه: {o['phone']}\n")
-        + f"المبلغ: {o['price']} جنيه"
-    )[:1000]
+    caption = _admin_caption(o)
     try:
         if o.get("receipt_file_id"):
-            await bot.send_photo(ADMIN_ID, o["receipt_file_id"], caption=caption,
+            await bot.send_photo(ADMIN_ID, o["receipt_file_id"], caption=caption, parse_mode=H,
                                  reply_markup=admin_kb(o))
         else:
-            await bot.send_message(ADMIN_ID, caption, reply_markup=admin_kb(o))
+            await bot.send_message(ADMIN_ID, caption, parse_mode=H, reply_markup=admin_kb(o),
+                                   disable_web_page_preview=True)
     except TelegramError as exc:
         log.error("تعذر إرسال الطلب للأدمن (هل ضغط الأدمن Start على البوت؟): %s", exc)
 
 
 async def edit_admin(q, status_line: str, kb=None):
-    base = (q.message.caption or q.message.text or "")[:900]
-    text = f"{base}\n\n{status_line}"
+    """يضيف سطر الحالة أسفل الكارت مع الحفاظ على رابط الحساب (HTML)."""
+    base = (q.message.caption_html if q.message.photo else q.message.text_html) or ""
+    text = f"{base}\n\n{e(status_line)}"
     try:
         if q.message.photo:
-            await q.edit_message_caption(caption=text, reply_markup=kb)
+            await q.edit_message_caption(caption=text, parse_mode=H, reply_markup=kb)
         else:
-            await q.edit_message_text(text, reply_markup=kb)
+            await q.edit_message_text(text, parse_mode=H, reply_markup=kb, disable_web_page_preview=True)
     except TelegramError as exc:
         log.warning("edit_admin: %s", exc)
 
@@ -1004,9 +1054,15 @@ async def _process_order_inner(app: Application, code: str):
             raise RuntimeError("تعذر إرسال الملفات للطالب")
         db.set_status(code, "done")
         wc = content.get("word_count")
+        lay = info.get("layout") or {}
+        pg = ""
+        if lay:
+            pg = f" | PDF: {lay.get('pages')} صفحة"
+            if lay.get("pages") != lay.get("target"):
+                pg += f" (المطلوب {lay.get('target')})"
         await app.bot.send_message(
             ADMIN_ID,
-            f"✅ تم توليد وإرسال البحث {code} للطالب." + (f" (حوالي {wc} كلمة)" if wc else ""),
+            f"✅ تم توليد وإرسال البحث {code} للطالب." + (f" (حوالي {wc} كلمة)" if wc else "") + pg,
         )
     except Exception as exc:  # noqa: BLE001
         log.exception("process_order(%s) failed", code)
@@ -1359,7 +1415,7 @@ def main():
                       MessageHandler(~filters.COMMAND, need_photo)],
             RECOVER: [MessageHandler(text_only, got_recover)],
             REVIEW: [CallbackQueryHandler(
-                review_cb, pattern=r"^rv:(ok|gov|area|school|teacher|team|names|dist|count|topic)$")],
+                review_cb, pattern=r"^rv:(ok|gov|area|school|teacher|team|names|dist|count|topic|pages)$")],
             EDIT_FIELD: [MessageHandler(text_only, got_field), CallbackQueryHandler(review_back_cb, pattern=r"^rv:(back|edit)$")],
             EDIT_NAME_PICK: [CallbackQueryHandler(pick_name_cb, pattern=r"^rn:\d$"), CallbackQueryHandler(review_back_cb, pattern=r"^rv:(back|edit)$")],
             EDIT_NAME: [MessageHandler(text_only, got_new_name), CallbackQueryHandler(review_back_cb, pattern=r"^rv:(back|edit)$")],

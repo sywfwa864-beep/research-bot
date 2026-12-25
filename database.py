@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS orders (
     receipt_file_id TEXT, receipt_unique_id TEXT,
     price INTEGER,
     status TEXT,
-    content TEXT, docx_path TEXT, pdf_path TEXT, oral_path TEXT,
+    content TEXT, docx_path TEXT, pdf_path TEXT, oral_path TEXT, pages INTEGER DEFAULT 25,
     created_at INTEGER, updated_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_orders_phone ON orders(phone);
@@ -85,6 +85,8 @@ def init_db():
         cols = [r["name"] for r in conn.execute("PRAGMA table_info(orders)").fetchall()]
         if "oral_path" not in cols:  # قاعدة قديمة من إصدار سابق
             conn.execute("ALTER TABLE orders ADD COLUMN oral_path TEXT")
+        if "pages" not in cols:
+            conn.execute("ALTER TABLE orders ADD COLUMN pages INTEGER DEFAULT 25")
         if "free" not in cols:
             conn.execute("ALTER TABLE orders ADD COLUMN free INTEGER DEFAULT 0")
         ucols = [r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
@@ -121,8 +123,8 @@ def create_order(d: dict) -> str:
     _exec(
         """INSERT INTO orders (code,user_id,chat_id,username,subject,topic_idx,
             governorate,area,school,teacher,students,team_name,assignments,phone,
-            receipt_file_id,receipt_unique_id,price,status,created_at,updated_at,free)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            receipt_file_id,receipt_unique_id,price,status,created_at,updated_at,free,pages)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (
             code, d["user_id"], d["chat_id"], d.get("username"),
             d["subject"], d["topic_idx"],
@@ -130,7 +132,7 @@ def create_order(d: dict) -> str:
             json.dumps(d["students"], ensure_ascii=False), d["team_name"],
             json.dumps(d["assignments"]), d["phone"],
             d.get("receipt_file_id"), d.get("receipt_unique_id"), d["price"],
-            "pending", now, now, d.get("free", 0),
+            "pending", now, now, d.get("free", 0), d.get("pages", 25),
         ),
     )
     return code

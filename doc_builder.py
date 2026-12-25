@@ -51,6 +51,26 @@ L_AR = {
     "q": "السؤال",
     "a": "الإجابة النموذجية",
     "student": "الطالب",
+    "chapter_sources": "مصادر هذا المحور",
+    "src_cols": ["م", "المصدر والجهة", "الرابط", "وجه الاستفادة"],
+    "variables_title": "متغيرات المشروع",
+    "objectives_title": "الأهداف والأسئلة البحثية",
+    "objectives_h": "أهداف البحث",
+    "subq_h": "الأسئلة الفرعية وتوزيعها",
+    "limits_h": "حدود الدراسة",
+    "notes_title": "ملاحظات المشرف",
+    "accessed": "تاريخ الاطلاع",
+    "disc_title": "نموذج إفصاح عن استخدام أدوات الذكاء الاصطناعي (اختياري)",
+    "disc_intro": "إن طلبت مدرستك أو معلمك إفصاحاً عن استخدام الذكاء الاصطناعي، فاملؤوا هذه البيانات بصدق وسلّموها مع البحث. إن لم يُطلب منكم فاحتفظوا بها لأنفسكم.",
+    "disc_fields": ["اسم الأداة المستخدمة", "الغرض من الاستخدام (أفكار / تنظيم محاور / مراجعة لغوية / غير ذلك)",
+                    "الأجزاء التي استُعين فيها بالأداة", "كيف تحققنا من المعلومات والمصادر قبل اعتمادها"],
+    "disc_pledge": "نقرّ بأننا راجعنا محتوى هذا البحث وتحققنا من مصادره، وأننا نتحمل مسؤولية كل ما ورد فيه، وأن دورنا كباحثين لم يُستبدل بالأداة.",
+    "disc_sign": "توقيع الطالب",
+    "curriculum_title": "الصلة بالمنهج الدراسي",
+    "outcomes_title": "نواتج التعلم المستهدفة",
+    "cards": ["محاور بحثية", "مصادر موثقة", "كلمة تقريباً", "طلاب في الفريق"],
+    "page_word": "صفحة",
+    "of_word": "من",
     "oral_file": "دليل المناقشة الشفوية",
     "oral_intro": "هذا الدليل مخصص لمذاكرتك قبل التقييم. اقرأ دورك وإجاباتك النموذجية جيداً، وتأكد أنك تعرف حدود مساهمتك داخل البحث. وإن سألك المعلم عن محور زميلك فاذكر اسمه بوضوح وقل ما تعرفه عنه باختصار.",
     "roles_table": "ملخص أدوار الفريق",
@@ -93,6 +113,26 @@ L_EN = {
     "q": "Question",
     "a": "Model answer",
     "student": "Student",
+    "chapter_sources": "Sources for this section",
+    "src_cols": ["No.", "Source and publisher", "Link", "How it was used"],
+    "variables_title": "Project variables",
+    "objectives_title": "Objectives and Research Questions",
+    "objectives_h": "Research objectives",
+    "subq_h": "Sub-questions and who handles them",
+    "limits_h": "Limitations of the study",
+    "notes_title": "Supervisor notes",
+    "accessed": "Date accessed",
+    "disc_title": "AI Tool Use Disclosure (optional)",
+    "disc_intro": "If your school or teacher asks for a disclosure about AI use, fill in this form honestly and submit it with the research. If it is not requested, keep it for yourselves.",
+    "disc_fields": ["Tool used", "Purpose (ideas / organising sections / language review / other)",
+                    "Parts where the tool was used", "How we verified the information and sources before using them"],
+    "disc_pledge": "We confirm that we reviewed this research, verified its sources and take responsibility for everything in it, and that the tool did not replace our role as researchers.",
+    "disc_sign": "Student signature",
+    "curriculum_title": "Link to the curriculum",
+    "outcomes_title": "Targeted learning outcomes",
+    "cards": ["research questions", "documented sources", "words approx.", "team members"],
+    "page_word": "Page",
+    "of_word": "of",
     "oral_file": "Oral Discussion Guide",
     "oral_intro": "Use this guide to prepare before the assessment. Read your role and the model answers carefully and know exactly what you contributed. If the teacher asks about a teammate's axis, name that teammate clearly and say briefly what you know about it.",
     "roles_table": "Team Roles at a Glance",
@@ -125,6 +165,57 @@ def _academic_year() -> str:
 import textwrap
 
 CM_PT = 28.35  # نقطة لكل سنتيمتر
+
+
+def _blocks(x) -> list:
+    """يقبل الشكل القديم (قائمة نصوص) أو الجديد (قائمة كتل) ويرجع قائمة كتل."""
+    if isinstance(x, dict):
+        x = x.get("blocks") or x.get("paragraphs") or []
+    if isinstance(x, str):
+        x = [x]
+    out = []
+    for b in x or []:
+        if isinstance(b, str):
+            if b.strip():
+                out.append({"type": "p", "text": b})
+        elif isinstance(b, dict) and b.get("type"):
+            out.append(b)
+    return out
+
+
+def _words(x) -> int:
+    if isinstance(x, str):
+        return len(x.split())
+    if isinstance(x, dict):
+        return sum(_words(v) for k, v in x.items() if k != "type")
+    if isinstance(x, (list, tuple)):
+        return sum(_words(i) for i in x)
+    return 0
+
+
+def _content_words(c: dict) -> int:
+    if c.get("word_count"):
+        return int(c["word_count"])
+    return (_words(c.get("intro")) + sum(_words(a) for a in c.get("axes", []))
+            + _words((c.get("applied") or {}).get("blocks") or (c.get("applied") or {}).get("paragraphs"))
+            + _words(c.get("conclusion")) + _words(c.get("recommendations")))
+
+
+def _get_sources(c: dict) -> list:
+    """مصادر منظمة؛ ويحوّل الشكل القديم (قائمة نصوص references) إن وُجد."""
+    if c.get("sources"):
+        return c["sources"]
+    return [{"n": i, "name": r, "org": "", "url": "", "use": ""}
+            for i, r in enumerate(c.get("references", []), 1)]
+
+
+def _used_sources(blocks) -> list:
+    import re as _re
+    text = " ".join(
+        str(v) for b in _blocks(blocks) for v in (
+            [b.get("text", ""), b.get("title", "")] + list(b.get("items", []))
+            + list(b.get("steps", [])) + [c for r in b.get("rows", []) for c in r]))
+    return sorted({int(n) for n in _re.findall(r"\[(\d{1,2})\]", text)})
 
 
 def _est_lines(text, size_pt, width_pt, k):
@@ -279,7 +370,7 @@ def _fmt_run(run, font, size, bold=False, italic=False, color=None, rtl=False):
 
 
 def _fmt_par(p, rtl, align=None, before=0, after=6, line=1.3, first=0,
-             keep_next=False, page_break=False, shade=None, border=None):
+             keep_next=False, page_break=False, shade=None, border=None, outline=None):
     ppr = p._p.get_or_add_pPr()
     for ch in list(ppr):
         ppr.remove(ch)
@@ -318,6 +409,10 @@ def _fmt_par(p, rtl, align=None, before=0, after=6, line=1.3, first=0,
         jc = OxmlElement("w:jc")
         jc.set(qn("w:val"), align)
         ppr.append(jc)
+    if outline is not None:           # مستوى العنوان لفهرس Word الحقيقي
+        ol = OxmlElement("w:outlineLvl")
+        ol.set(qn("w:val"), str(outline))
+        ppr.append(ol)
 
 
 def _add_field(p, instr, font, size, rtl):
@@ -354,10 +449,26 @@ def _shade_cell(cell, fill):
     tcpr.append(shd)
 
 
-def build_docx(info: dict, c: dict, path: str):
+def _vcenter(cell):
+    tcpr = cell._tc.get_or_add_tcPr()
+    va = OxmlElement("w:vAlign")
+    va.set(qn("w:val"), "center")
+    tcpr.append(va)
+
+
+def _bidi_table(table, rtl: bool):
+    if rtl:
+        bv = OxmlElement("w:bidiVisual")
+        table._tbl.tblPr.insert_element_before(
+            bv, "w:tblStyleRowBandSize", "w:tblStyleColBandSize", "w:tblW", "w:jc",
+            "w:tblCellSpacing", "w:tblInd", "w:tblBorders", "w:shd", "w:tblLayout",
+            "w:tblCellMar", "w:tblLook")
+
+
+def build_docx(info: dict, c: dict, path: str, scale: float = 1.0):
     rtl, L = _lang_pack(info)
     font = FONT_AR if rtl else FONT_EN
-    body = 16 if rtl else 12
+    body = max(12, min(20, int(round(16 * scale)))) if rtl else max(10, min(16, int(round(12 * scale))))
     doc = Document()
     doc.core_properties.title = info["topic_title"]
     doc.core_properties.author = info["school"]
@@ -392,7 +503,12 @@ def build_docx(info: dict, c: dict, path: str):
     # رقم الصفحة في التذييل (الغلاف بدون رقم)
     fp = sec.footer.paragraphs[0]
     _fmt_par(fp, rtl, align="center", after=0)
+    r1 = fp.add_run(L["page_word"] + " ")
+    _fmt_run(r1, font, 11, rtl=rtl)
     _add_field(fp, "PAGE", font, 11, rtl)
+    r2 = fp.add_run(" " + L["of_word"] + " ")
+    _fmt_run(r2, font, 11, rtl=rtl)
+    _add_field(fp, "NUMPAGES", font, 11, rtl)
 
     # ---- أدوات مساعدة ----
     def P(text="", size=body, bold=False, italic=False, color=None, align=None,
@@ -410,9 +526,9 @@ def build_docx(info: dict, c: dict, path: str):
         _fmt_run(p.add_run(_clean(text)), font, size, False, False, None, rtl)
         return p
 
-    def H1(text, page_break=False):
+    def H1(text, page_break=False, outline=0):
         P(text, size=body + 6, bold=True, color=NAVY, before=12, after=8,
-          border=GOLD, keep_next=True, page_break=page_break)
+          border=GOLD, keep_next=True, page_break=page_break, outline=outline)
 
     def H2(text, align=None):
         P(text, size=body + 1, bold=True, color=NAVY, before=10, after=3,
@@ -511,44 +627,228 @@ def build_docx(info: dict, c: dict, path: str):
     P(f"{L['year']}: {_academic_year()}", size=cb, bold=True, color=NAVY,
       align="center", before=2, after=0)
 
-    # ================= الفهرس =================
-    H1(L["toc"], page_break=True)
-    toc = [L["intro"], L["axes_title"]]
-    toc_sub = [f"{_axis_label(L, i)}" for i in range(5)]
-    toc_tail = [c["applied"]["title"] or L["applied"], L["conclusion"], L["refs"]]
-    n = 1
-    for t in toc:
-        P(f"{n}. {t}", size=body + 1, bold=True, after=3)
-        n += 1
-        if t == L["axes_title"]:
-            for s in toc_sub:
-                P(f"    {s}", size=body, after=1)
-    for t in toc_tail:
-        P(f"{n}. {t}", size=body + 1, bold=True, after=3)
-        n += 1
+    # ---------- أدوات عرض الكتل (جداول، مربعات، مخططات) ----------
+    sources = _get_sources(c)
+    wc = _content_words(c)
 
-    # ================= المحتوى =================
+    def make_table(headers, rows, widths_cm=None, size=None):
+        size = size or (body - 3)
+        ncols = len(headers)
+        t = doc.add_table(rows=1 + len(rows), cols=ncols)
+        t.style = "Table Grid"
+        t.autofit = False
+        _bidi_table(t, rtl)
+        widths = [Cm(w) for w in (widths_cm or [16.6 / ncols] * ncols)]
+        for ci, htxt in enumerate(headers):
+            cell = t.rows[0].cells[ci]
+            cell.width = widths[ci]
+            _shade_cell(cell, NAVY)
+            _vcenter(cell)
+            cp = cell.paragraphs[0]
+            _fmt_par(cp, rtl, "center", 3, 3, 1.15)
+            _fmt_run(cp.add_run(_clean(htxt)), font, size, True, False, "FFFFFF", rtl)
+        for ri, row in enumerate(rows, 1):
+            for ci in range(ncols):
+                v = row[ci] if ci < len(row) else ""
+                cell = t.rows[ri].cells[ci]
+                cell.width = widths[ci]
+                if ri % 2 == 0:
+                    _shade_cell(cell, LIGHT)
+                _vcenter(cell)
+                cp = cell.paragraphs[0]
+                _fmt_par(cp, rtl, None, 3, 3, 1.15)
+                _fmt_run(cp.add_run(_clean(v)), font, size, False, False, None, rtl)
+        P("", after=4)
+
+    def callout(title, text):
+        t = doc.add_table(rows=1, cols=1)
+        t.style = "Table Grid"
+        t.autofit = False
+        _bidi_table(t, rtl)
+        cell = t.rows[0].cells[0]
+        cell.width = Cm(16.6)
+        _shade_cell(cell, "FBF6E9")
+        cp = cell.paragraphs[0]
+        _fmt_par(cp, rtl, None, 3, 2, 1.25)
+        if title:
+            _fmt_run(cp.add_run(_clean(title)), font, body, True, False, GOLD, rtl)
+            p2 = cell.add_paragraph()
+            _fmt_par(p2, rtl, "both", 0, 3, 1.3)
+            _fmt_run(p2.add_run(_clean(text)), font, body - 1, False, False, None, rtl)
+        else:
+            _fmt_run(cp.add_run(_clean(text)), font, body - 1, False, False, None, rtl)
+        P("", after=4)
+
+    def flow(title, steps):
+        if title:
+            P(title, size=body - 1, bold=True, color=NAVY, align="center", after=2, keep_next=True)
+        n = len(steps)
+        t = doc.add_table(rows=1, cols=2 * n - 1)
+        t.style = "Table Grid"
+        t.autofit = False
+        _bidi_table(t, rtl)
+        arrow = "←" if rtl else "→"
+        step_w = (16.6 - 0.9 * (n - 1)) / n
+        for ci in range(2 * n - 1):
+            cell = t.rows[0].cells[ci]
+            is_step = ci % 2 == 0
+            cell.width = Cm(step_w if is_step else 0.9)
+            if is_step:
+                _shade_cell(cell, LIGHT)
+            _vcenter(cell)
+            cp = cell.paragraphs[0]
+            _fmt_par(cp, rtl, "center", 4, 4, 1.15)
+            if is_step:
+                _fmt_run(cp.add_run(_clean(steps[ci // 2])), font, body - 3, False, False, None, rtl)
+            else:
+                _fmt_run(cp.add_run(arrow), font, body, True, False, GOLD, rtl)
+        P("", after=4)
+
+    def cards(items):
+        n = len(items)
+        t = doc.add_table(rows=1, cols=n)
+        t.style = "Table Grid"
+        t.autofit = False
+        _bidi_table(t, rtl)
+        for ci, (num, label) in enumerate(items):
+            cell = t.rows[0].cells[ci]
+            cell.width = Cm(16.6 / n)
+            _shade_cell(cell, LIGHT)
+            _vcenter(cell)
+            p1 = cell.paragraphs[0]
+            _fmt_par(p1, rtl, "center", 4, 0, 1.1)
+            _fmt_run(p1.add_run(str(num)), font, body + 8, True, False, GOLD, rtl)
+            p2 = cell.add_paragraph()
+            _fmt_par(p2, rtl, "center", 0, 4, 1.1)
+            _fmt_run(p2.add_run(_clean(label)), font, body - 3, False, False, NAVY, rtl)
+        P("", after=6)
+
+    def render_blocks(blocks):
+        for blk in _blocks(blocks):
+            t = blk["type"]
+            if t == "h":
+                P(blk["text"], size=body + 1, bold=True, color=NAVY, before=8, after=3, keep_next=True,
+                  outline=1)
+            elif t == "p":
+                P(blk["text"], align="both", first=340, after=6, line=1.35)
+            elif t == "ul":
+                for it in blk["items"]:
+                    P("▪ " + it, align="both", after=2, line=1.3)
+            elif t == "table":
+                if blk.get("title"):
+                    P(blk["title"], size=body - 1, bold=True, color=NAVY, align="center",
+                      before=4, after=2, keep_next=True)
+                make_table(blk["headers"], blk["rows"])
+            elif t == "eq":
+                ep = doc.add_paragraph()
+                _fmt_par(ep, False, "center", 4, 4, 1.2, shade=LIGHT)
+                _fmt_run(ep.add_run(_clean(blk["text"])), "Times New Roman", body, False, False, None, False)
+            elif t == "callout":
+                callout(blk.get("title"), blk["text"])
+            elif t == "flow":
+                flow(blk.get("title"), blk["steps"])
+
+    # ================= الفهرس (حقل Word حقيقي يتحدّث بأرقام الصفحات) =================
+    target = int(info.get("pages") or 25)
+    title_pages = target >= 22
+    applied_title = c["applied"]["title"] or L["applied"]
+    toc_entries = [L["intro"], L["objectives_title"]]
+    toc_entries += [f"{_axis_label(L, i)}: {_clean(a_)}"[:110] for i, a_ in enumerate(info["axes"])]
+    toc_entries += [applied_title, L["conclusion"], L["refs"]]
+
+    def fld(par, kind, instr=None):
+        r = par.add_run()
+        if instr is None:
+            el = OxmlElement("w:fldChar")
+            el.set(qn("w:fldCharType"), kind)
+        else:
+            el = OxmlElement("w:instrText")
+            el.set(qn("xml:space"), "preserve")
+            el.text = instr
+        r._r.append(el)
+
+    H1(L["toc"], page_break=True, outline=None)
+    for k, text in enumerate(toc_entries):
+        tp = doc.add_paragraph()
+        _fmt_par(tp, rtl, None, 0, 4, 1.3)
+        if k == 0:
+            fld(tp, "begin")
+            fld(tp, None, ' TOC \\o "1-2" \\h \\z \\u ')
+            fld(tp, "separate")
+        _fmt_run(tp.add_run(f"{k + 1}. {text}"), font, body, k < 2 or k >= len(toc_entries) - 3, False, None, rtl)
+        if k == len(toc_entries) - 1:
+            fld(tp, "end")
+    upd = OxmlElement("w:updateFields")
+    upd.set(qn("w:val"), "true")
+    doc.settings.element.append(upd)
+
+    # ================= المقدمة =================
     H1(L["intro"], page_break=True)
-    body_pars(c["intro"])
+    cards([("5", L["cards"][0]), (str(len(sources)), L["cards"][1]),
+           (f"{wc:,}", L["cards"][2]), (str(len(students)), L["cards"][3])])
+    render_blocks(c["intro"])
+    if info.get("curriculum"):
+        callout(L["curriculum_title"], info["curriculum"])
+    if info.get("outcomes"):
+        callout(L["outcomes_title"], info["outcomes"])
 
-    H1(L["axes_title"])
+    # ================= الأهداف والأسئلة =================
+    H1(L["objectives_title"], page_break=True)
+    callout(L["driving"], info["question"])
+    if info.get("variables"):
+        callout(L["variables_title"], info["variables"])
+    P(L["subq_h"], size=body + 1, bold=True, color=NAVY, before=6, after=3, keep_next=True, outline=1)
+    for i, a_ in enumerate(info["axes"]):
+        P(f"▪ {_axis_label(L, i)}: {_clean(a_)} — {students[asg[i]]}", align="both", after=3, line=1.3)
+    if c.get("objectives"):
+        P(L["objectives_h"], size=body + 1, bold=True, color=NAVY, before=8, after=3, keep_next=True, outline=1)
+        for o_ in c["objectives"]:
+            P("▪ " + o_, align="both", after=3, line=1.3)
+
+    # ================= المحاور: كل محور يبدأ في صفحة جديدة =================
     for i, axis in enumerate(info["axes"]):
-        H2(f"{_axis_label(L, i)}: {_clean(axis)}")
-        PL(L["owner"], students[asg[i]], size=body - 1, after=3)
-        body_pars(c["axes"][i])
+        label = f"{_axis_label(L, i)}: {_clean(axis)}"
+        used = _used_sources(c["axes"][i])
+        if title_pages:
+            P(_axis_label(L, i), size=body + 14, bold=True, color=GOLD, align="center",
+              before=150, after=6, page_break=True)
+            P(_clean(axis), size=body + 7, bold=True, color=NAVY, align="center", after=14, line=1.4,
+              border=GOLD, outline=0)
+            P(f"{L['owner']}: {students[asg[i]]}", size=body + 2, align="center", after=4)
+            if used:
+                P(f"{L['chapter_sources']}: " + " ".join(f"[{n}]" for n in used),
+                  size=body - 2, align="center", after=0)
+            P(label, size=body, bold=True, color=NAVY, after=6, border=GOLD, page_break=True)
+        else:
+            P(label, size=body + 2, bold=True, color=NAVY, after=4, border=GOLD, page_break=True,
+              outline=0, keep_next=True)
+            PL(L["owner"], students[asg[i]], size=body - 1, after=3)
+            if used:
+                PL(L["chapter_sources"], " ".join(f"[{n}]" for n in used), size=body - 2, after=3)
+        render_blocks(c["axes"][i])
 
-    H1(c["applied"]["title"] or L["applied"])
-    body_pars(c["applied"]["paragraphs"])
+    # ================= التطبيقي والخاتمة والمراجع =================
+    H1(applied_title, page_break=True)
+    render_blocks((c.get("applied") or {}).get("blocks") or (c.get("applied") or {}).get("paragraphs"))
 
-    H1(L["conclusion"])
-    body_pars(c["conclusion"])
-    H2(L["recs"])
+    H1(L["conclusion"], page_break=True)
+    render_blocks(c["conclusion"])
+    if c.get("limitations"):
+        P(L["limits_h"], size=body + 1, bold=True, color=NAVY, before=8, after=3, keep_next=True, outline=1)
+        for x_ in c["limitations"]:
+            P("▪ " + x_, align="both", after=3, line=1.3)
+    P(L["recs"], size=body + 1, bold=True, color=NAVY, before=8, after=3, keep_next=True, outline=1)
     for i, r in enumerate(c["recommendations"], 1):
         P(f"{i}. {r}", align="both", after=3, line=1.3)
 
-    H1(L["refs"])
-    for i, r in enumerate(c["references"], 1):
-        P(f"{i}. {r}", after=3, line=1.25)
+    H1(L["refs"], page_break=True)
+    make_table(
+        L["src_cols"],
+        [[str(x["n"]), _clean(x["name"]) + (" — " + _clean(x["org"]) if x.get("org") else ""),
+          (x.get("url") or "—") + (f" ({L['accessed']}: {x['accessed']})" if x.get("accessed") and x.get("url") else ""),
+          x.get("use", "")] for x in sources],
+        widths_cm=[1.2, 6.2, 4.8, 4.4], size=body - 4,
+    )
 
     doc.save(path)
 
@@ -595,9 +895,6 @@ table.tasks tr:nth-child(even) td { background: #E8EEF5; }
 .tasks-page table.tasks td { padding: 8pt 10pt; }
 .toc ul { list-style: none; margin: 0; padding: 0; }
 .toc li { margin: .4em 0; font-weight: bold; }
-.toc li.sub { font-weight: normal; margin: .1em 0; }
-.rtl .toc li.sub { margin-right: 1.8em; }
-.ltr .toc li.sub { margin-left: 1.8em; }
 .toc a { color: inherit; text-decoration: none; display: block; }
 .toc a::after { content: leader('.') target-counter(attr(href), page); }
 .qa { background: #F3F6FA; border: .6pt solid #c9d3e0; border-radius: 4pt;
@@ -620,7 +917,90 @@ table.tasks tr:nth-child(even) td { background: #E8EEF5; }
 .tasks-page table.tasks th { padding: 8pt; font-size: 1.05em; }
 .tasks-page table.tasks td { padding: 10pt 12pt; height: 27mm; vertical-align: middle; }
 .tasks-page p.foot { text-align: center; text-indent: 0; margin: .9em 0 0; }
+p.eq { text-align: center; text-indent: 0; direction: ltr; unicode-bidi: isolate; margin: .5em 0;
+       font-family: 'DejaVu Serif', 'Noto Serif', serif; font-size: .95em; background: #F3F6FA; padding: 3pt 0; }
+h3.sub { color: #1F3A5F; font-size: 1.06em; margin: .7em 0 .15em; break-after: avoid; }
+ul.bl { margin: .2em 0 .5em; padding: 0 1.4em; }
+ul.bl li { margin: .15em 0; text-align: justify; }
+p.tcap { text-indent: 0; text-align: center; font-weight: bold; color: #1F3A5F; margin: .5em 0 .15em; break-after: avoid; }
+table.dt { width: 100%; border-collapse: collapse; margin: .2em 0 .7em; font-size: .88em; line-height: 1.5; break-inside: avoid; }
+table.dt th { background: #1F3A5F; color: #fff; padding: 4pt 6pt; border: .6pt solid #1F3A5F; text-align: center; }
+table.dt td { border: .6pt solid #8a93a0; padding: 4pt 6pt; vertical-align: middle; text-align: start; }
+table.dt tr:nth-child(even) td { background: #E8EEF5; }
+div.callout { background: #FBF6E9; border: .8pt solid #B08D3C; border-radius: 4pt; padding: 5pt 9pt; margin: .5em 0 .8em; break-inside: avoid; }
+div.callout p.ct { color: #B08D3C; font-weight: bold; margin: 0 0 .15em; text-indent: 0; }
+div.callout p { text-indent: 0; margin: 0; }
+table.flow { width: 100%; border-collapse: separate; border-spacing: 0; margin: .2em 0 .7em; break-inside: avoid; }
+table.flow td.st { background: #E8EEF5; border: .8pt solid #1F3A5F; border-radius: 4pt; padding: 5pt 6pt; text-align: center; font-size: .88em; line-height: 1.5; }
+table.flow td.ar { width: 6%; text-align: center; color: #B08D3C; font-weight: bold; font-size: 1.3em; }
+table.cards { width: 100%; border-collapse: separate; border-spacing: 6pt 0; margin: .2em 0 .8em; }
+table.cards td { background: #E8EEF5; border-radius: 5pt; text-align: center; padding: 6pt 2pt; width: 25%; line-height: 1.4; }
+table.cards td b { display: block; color: #B08D3C; font-size: 1.5em; }
+table.cards td span { color: #1F3A5F; font-size: .8em; }
+.chap { break-inside: avoid; margin-bottom: .2em; }
+.chap h2 { margin-bottom: .1em; }
+p.srcs { text-indent: 0; font-size: .82em; color: #555; margin: 0 0 .4em; }
+.sec { break-before: page; }
+.axbody { break-before: page; }
+.chtitle { break-before: page; display: flex; flex-direction: column; justify-content: center; align-items: center;
+           height: 228mm; text-align: center; }
+.chtitle p.num { font-size: 26pt; color: #B08D3C; font-weight: bold; margin: 0; text-indent: 0; }
+.chtitle h2 { font-size: 19pt; color: #1F3A5F; margin: .4em 6mm .6em; line-height: 1.5; border: none; }
+.chtitle p.who { font-size: 15pt; text-indent: 0; text-align: center; margin: .2em 0; }
+.chtitle p.srcs2 { font-size: 11pt; color: #555; text-indent: 0; text-align: center; margin-top: 1em; }
+.chtitle .bar { width: 40%; height: 2pt; background: #B08D3C; margin: .6em 0; }
+.notes { break-before: page; height: 228mm; font-size: 12pt; }
+.notes h1 { font-size: 18pt; text-align: center; }
+.notes .ln { border-bottom: .6pt solid #b9b9b9; height: 11mm; }
+.toc { font-size: 12pt; line-height: 1.65; }
+.toc li { margin: .18em 0; font-weight: normal; }
+.toc li.l1 { font-weight: bold; margin-top: .45em; }
+.toc li.l2 { font-size: 11pt; }
+.rtl .toc li.l2 { margin-right: 1.6em; }
+.ltr .toc li.l2 { margin-left: 1.6em; }
 """
+
+
+def _footer_css(rtl: bool, first: bool) -> str:
+    w1, w2 = ("صفحة", "من") if rtl else ("Page", "of")
+    rule = f'@bottom-center {{ content: "{w1} " counter(page) " {w2} " counter(pages); }}'
+    css = f"@page {{ {rule} }}\n"
+    if first:
+        css += f"@page :first {{ {rule} }}\n"
+    return css
+
+
+def _blocks_html(blocks, rtl: bool, prefix: str = "", heads=None) -> str:
+    arrow = "←" if rtl else "→"
+    out = []
+    for b in _blocks(blocks):
+        t = b.get("type")
+        if t == "h":
+            if heads is not None:
+                hid = f"{prefix}-h{len(heads) + 1}"
+                heads.append((hid, b["text"]))
+                out.append(f"<h3 class='sub' id='{hid}'>{_h(b['text'])}</h3>")
+            else:
+                out.append(f"<h3 class='sub'>{_h(b['text'])}</h3>")
+        elif t == "p":
+            out.append(f"<p>{_h(b['text'])}</p>")
+        elif t == "ul":
+            out.append("<ul class='bl'>" + "".join(f"<li>{_h(i)}</li>" for i in b["items"]) + "</ul>")
+        elif t == "table":
+            cap = f"<p class='tcap'>{_h(b['title'])}</p>" if b.get("title") else ""
+            head = "".join(f"<th>{_h(x)}</th>" for x in b["headers"])
+            rows = "".join("<tr>" + "".join(f"<td>{_h(x)}</td>" for x in r) + "</tr>" for r in b["rows"])
+            out.append(f"{cap}<table class='dt'><tr>{head}</tr>{rows}</table>")
+        elif t == "eq":
+            out.append(f"<p class='eq' dir='ltr'>{_h(b['text'])}</p>")
+        elif t == "callout":
+            ttl = f"<p class='ct'>{_h(b['title'])}</p>" if b.get("title") else ""
+            out.append(f"<div class='callout'>{ttl}<p>{_h(b['text'])}</p></div>")
+        elif t == "flow":
+            cap = f"<p class='tcap'>{_h(b['title'])}</p>" if b.get("title") else ""
+            cells = f"<td class='ar'>{arrow}</td>".join(f"<td class='st'>{_h(x)}</td>" for x in b["steps"])
+            out.append(f"{cap}<table class='flow'><tr>{cells}</tr></table>")
+    return "".join(out)
 
 
 def _h(x) -> str:
@@ -631,12 +1011,30 @@ def _paras_html(items) -> str:
     return "".join(f"<p>{_h(t)}</p>" for t in items)
 
 
-def build_pdf(info: dict, c: dict, path: str):
+def _scale_params(z: float):
+    """z من 0 إلى 1 -> (مقياس الخط، تباعد الأسطر)."""
+    return 0.62 + 0.76 * z, 1.55 + 0.35 * z
+
+
+def _scale_css(rtl: bool, z: float) -> str:
+    sc, lh = _scale_params(z)
+    F = 14.5 if rtl else 11.0
+    cls = "ar" if rtl else "en"
+    return f"body.{cls} {{ font-size: {F * sc:.2f}pt; line-height: {lh:.2f}; }}\n"
+
+
+def build_pdf(info: dict, c: dict, path: str) -> dict:
+    """يبني PDF البحث ويضبط حجم الخط ليطلع بعدد الصفحات المطلوب (25 أو 16) بالضبط."""
     from weasyprint import HTML  # استيراد متأخر حتى لا يتعطل البوت إن غابت المكتبات
 
     rtl, L = _lang_pack(info)
+    F = 14.5 if rtl else 11.0
+    target = int(info.get("pages") or 25)
+    title_pages = target >= 22
     students, asg = info["students"], info["assignments"]
     applied_title = c["applied"]["title"] or L["applied"]
+    sources = _get_sources(c)
+    wc = _content_words(c)
 
     rows = "".join(
         f"<tr><td class='c'>{i + 1}</td><td>{_h(a)}</td><td>{_h(students[asg[i]])}</td></tr>"
@@ -644,10 +1042,10 @@ def build_pdf(info: dict, c: dict, path: str):
     )
     student_list = "<br>".join(f"{i}. {_h(s)}" for i, s in enumerate(students, 1))
 
-    cover_sc = _pdf_cover_scale(info, L, rtl)
-    table_em = round(1.1 * _pdf_table_scale(info, L, rtl), 3)
+    cover_pt = round(F * _pdf_cover_scale(info, L, rtl), 2)
+    table_pt = round(F * 1.1 * _pdf_table_scale(info, L, rtl), 2)
     cover = f"""
-<section class="cover" style="font-size:{cover_sc}em">
+<section class="cover" style="font-size:{cover_pt}pt">
   <div class="c-top">
     <p class="gov">{_h(L['republic'])}</p>
     <p class="gov">{_h(L['ministry'])}</p>
@@ -672,9 +1070,9 @@ def build_pdf(info: dict, c: dict, path: str):
 </section>"""
 
     tasks_page = f"""
-<section class="tasks-page">
+<section class="tasks-page" style="font-size:{F}pt">
   <h1>{_h(L['tasks'])}</h1>
-  <table class="tasks" style="font-size:{table_em}em">
+  <table class="tasks" style="font-size:{table_pt}pt">
     <colgroup><col style="width:8%"><col style="width:62%"><col style="width:30%"></colgroup>
     <tr><th>{_h(L['no'])}</th><th>{_h(L['axis_col'])}</th><th>{_h(L['student_col'])}</th></tr>
     {rows}
@@ -683,49 +1081,154 @@ def build_pdf(info: dict, c: dict, path: str):
   <p class="foot lbl">{_h(L['year'])}: {_academic_year()}</p>
 </section>"""
 
-    toc_items = [f"<li><a href='#intro'>{_h(L['intro'])}</a></li>",
-                 f"<li><a href='#axes'>{_h(L['axes_title'])}</a></li>"]
-    for i in range(5):
-        toc_items.append(f"<li class='sub'><a href='#ax{i + 1}'>{_h(_axis_label(L, i))}</a></li>")
-    toc_items += [
-        f"<li><a href='#applied'>{_h(applied_title)}</a></li>",
-        f"<li><a href='#concl'>{_h(L['conclusion'])}</a></li>",
-        f"<li><a href='#refs'>{_h(L['refs'])}</a></li>",
-    ]
-    toc = f"<section class='toc'><h1 class='pb'>{_h(L['toc'])}</h1><ul>{''.join(toc_items)}</ul></section>"
+    # ---------- المتن (نجمع العناوين الفرعية للفهرس) ----------
+    toc = []  # (المستوى، المعرّف، النص)
+    heads_intro, heads_applied, heads_concl = [], [], []
+    cards = "".join(
+        f"<td><b>{v}</b><span>{_h(lbl)}</span></td>"
+        for v, lbl in zip((5, len(sources), f"{wc:,}", len(students)), L["cards"])
+    )
+    curriculum = ""
+    if info.get("curriculum"):
+        curriculum += (f"<div class='callout'><p class='ct'>{_h(L['curriculum_title'])}</p>"
+                       f"<p>{_h(info['curriculum'])}</p></div>")
+    if info.get("outcomes"):
+        curriculum += (f"<div class='callout'><p class='ct'>{_h(L['outcomes_title'])}</p>"
+                       f"<p>{_h(info['outcomes'])}</p></div>")
+    intro_html = (f"<section class='sec' id='intro'><h1>{_h(L['intro'])}</h1>"
+                  f"<table class='cards'><tr>{cards}</tr></table>"
+                  f"{_blocks_html(c['intro'], rtl, 'in', heads_intro)}{curriculum}</section>")
+    toc.append((1, "intro", L["intro"]))
+    toc += [(2, i, t) for i, t in heads_intro]
+
+    objs = c.get("objectives") or []
+    subq = "".join(
+        f"<li><b>{_h(_axis_label(L, i))}:</b> {_h(a)} — <i>{_h(students[asg[i]])}</i></li>"
+        for i, a in enumerate(info["axes"])
+    )
+    obj_html = (f"<section class='sec' id='objs'><h1>{_h(L['objectives_title'])}</h1>"
+                f"<div class='callout'><p class='ct'>{_h(L['driving'])}</p><p>{_h(info['question'])}</p></div>"
+                + (f"<div class='callout'><p class='ct'>{_h(L['variables_title'])}</p><p>{_h(info['variables'])}</p></div>"
+                   if info.get("variables") else "")
+                f"<h3 class='sub'>{_h(L['subq_h'])}</h3><ul class='bl'>{subq}</ul>"
+                + (f"<h3 class='sub'>{_h(L['objectives_h'])}</h3><ul class='bl'>"
+                   + "".join(f"<li>{_h(o)}</li>" for o in objs) + "</ul>" if objs else "")
+                + "</section>")
+    toc.append((1, "objs", L["objectives_title"]))
 
     axes_html = ""
     for i, axis in enumerate(info["axes"]):
-        axes_html += (
-            f"<h2 id='ax{i + 1}'>{_h(_axis_label(L, i))}: {_h(axis)}</h2>"
-            f"<p class='owner'>{_h(L['owner'])}: {_h(students[asg[i]])}</p>"
-            f"{_paras_html(c['axes'][i])}"
-        )
+        heads = []
+        used = _used_sources(c["axes"][i])
+        srcs_txt = " ".join(f"[{n}]" for n in used)
+        body_html = _blocks_html(c["axes"][i], rtl, f"ax{i + 1}", heads)
+        label = f"{_axis_label(L, i)}: {axis}"
+        if title_pages:
+            axes_html += (
+                f"<section class='chtitle' id='ax{i + 1}'><p class='num'>{_h(_axis_label(L, i))}</p>"
+                f"<div class='bar'></div><h2>{_h(axis)}</h2>"
+                f"<p class='who'><b>{_h(L['owner'])}:</b> {_h(students[asg[i]])}</p>"
+                + (f"<p class='srcs2'>{_h(L['chapter_sources'])}: {srcs_txt}</p>" if used else "")
+                + f"</section><div class='axbody'>{body_html}</div>"
+            )
+        else:
+            srcs = f"<p class='srcs'>{_h(L['chapter_sources'])}: {srcs_txt}</p>" if used else ""
+            axes_html += (
+                f"<div class='axbody'><div class='chap'><h2 id='ax{i + 1}'>{_h(label)}</h2>"
+                f"<p class='owner'>{_h(L['owner'])}: {_h(students[asg[i]])}</p>{srcs}</div>{body_html}</div>"
+            )
+        toc.append((1, f"ax{i + 1}", label[:110]))
+        toc += [(2, hid, t) for hid, t in heads]
 
+    applied_blocks = (c.get("applied") or {}).get("blocks") or (c.get("applied") or {}).get("paragraphs")
+    applied_html = (f"<section class='sec' id='applied'><h1>{_h(applied_title)}</h1>"
+                    f"{_blocks_html(applied_blocks, rtl, 'ap', heads_applied)}</section>")
+    toc.append((1, "applied", applied_title))
+    toc += [(2, i, t) for i, t in heads_applied]
+
+    limits = c.get("limitations") or []
+    limits_html = (f"<h3 class='sub' id='limits'>{_h(L['limits_h'])}</h3><ul class='bl'>"
+                   + "".join(f"<li>{_h(x)}</li>" for x in limits) + "</ul>") if limits else ""
     recs = "".join(f"<p>{i}. {_h(r)}</p>" for i, r in enumerate(c["recommendations"], 1))
-    refs = "".join(f"<p>{i}. {_h(r)}</p>" for i, r in enumerate(c["references"], 1))
-    doc = f"""<!DOCTYPE html>
+    concl_html = (f"<section class='sec' id='concl'><h1>{_h(L['conclusion'])}</h1>"
+                  f"{_blocks_html(c['conclusion'], rtl, 'cn', heads_concl)}{limits_html}"
+                  f"<h3 class='sub' id='recs'>{_h(L['recs'])}</h3><div class='recs'>{recs}</div></section>")
+    toc.append((1, "concl", L["conclusion"]))
+    toc += [(2, i, t) for i, t in heads_concl]
+    if limits:
+        toc.append((2, "limits", L["limits_h"]))
+    toc.append((2, "recs", L["recs"]))
+
+    src_rows = "".join(
+        f"<tr><td>{_h(x['n'])}</td><td>{_h(x['name'])}"
+        + (f"<br><small>{_h(x['org'])}</small>" if x.get("org") else "")
+        + f"</td><td dir='ltr'>{_h(x['url']) if x.get('url') else '—'}"
+        + (f"<br><small>{_h(L['accessed'])}: {_h(x['accessed'])}</small>" if x.get("accessed") and x.get("url") else "")
+        + f"</td><td>{_h(x.get('use', ''))}</td></tr>"
+        for x in sources
+    )
+    src_head = "".join(f"<th>{_h(t)}</th>" for t in L["src_cols"])
+    refs_html = (f"<section class='sec' id='refs'><h1>{_h(L['refs'])}</h1>"
+                 f"<table class='dt refs-t'><tr>{src_head}</tr>{src_rows}</table></section>")
+    toc.append((1, "refs", L["refs"]))
+
+    toc_items = "".join(
+        f"<li class='l{lvl}'><a href='#{hid}'>{_h(text)}</a></li>" for lvl, hid, text in toc
+    )
+    toc_html = f"<section class='toc'><h1 class='pb'>{_h(L['toc'])}</h1><ul>{toc_items}</ul></section>"
+
+    def notes_html(n: int) -> str:
+        lines = "<div class='ln'></div>" * 18
+        return "".join(f"<section class='notes'><h1>{_h(L['notes_title'])}</h1>{lines}</section>"
+                       for _ in range(n))
+
+    def make_html(z: float, notes: int) -> str:
+        return f"""<!DOCTYPE html>
 <html lang="{'ar' if rtl else 'en'}" dir="{'rtl' if rtl else 'ltr'}">
-<head><meta charset="utf-8"><title>{_h(info['topic_title'])}</title><style>{_CSS}</style></head>
+<head><meta charset="utf-8"><title>{_h(info['topic_title'])}</title><style>{_CSS}{_footer_css(rtl, False)}{_scale_css(rtl, z)}</style></head>
 <body class="{'ar rtl' if rtl else 'en ltr'}">
 {cover}
 {tasks_page}
-{toc}
-<h1 class="pb" id="intro">{_h(L['intro'])}</h1>
-{_paras_html(c['intro'])}
-<h1 id="axes">{_h(L['axes_title'])}</h1>
+{toc_html}
+{intro_html}
+{obj_html}
 {axes_html}
-<h1 id="applied">{_h(applied_title)}</h1>
-{_paras_html(c['applied']['paragraphs'])}
-<h1 id="concl">{_h(L['conclusion'])}</h1>
-{_paras_html(c['conclusion'])}
-<h2>{_h(L['recs'])}</h2>
-<div class="recs">{recs}</div>
-<h1 id="refs">{_h(L['refs'])}</h1>
-<div class="refs">{refs}</div>
+{applied_html}
+{concl_html}
+{refs_html}
+{notes_html(notes)}
 </body></html>"""
 
-    HTML(string=doc).write_pdf(path)
+    # ---------- ضبط عدد الصفحات ----------
+    def render(z: float, notes: int = 0):
+        return HTML(string=make_html(z, notes)).render()
+
+    best = None
+    top = render(1.0)
+    if len(top.pages) <= target:
+        best = (top, 1.0)
+    else:
+        floor_doc = render(0.0)
+        if len(floor_doc.pages) > target:
+            best = (floor_doc, 0.0)       # حتى أصغر خط لا يكفي: نسلّم كما هو
+        else:
+            best, lo, hi = (floor_doc, 0.0), 0.0, 1.0
+            for _ in range(7):
+                mid = (lo + hi) / 2
+                d = render(mid)
+                if len(d.pages) <= target:
+                    lo, best = mid, (d, mid)
+                else:
+                    hi = mid
+    doc_obj, z = best
+    notes = 0
+    if len(doc_obj.pages) < target:
+        notes = min(target - len(doc_obj.pages), 5)
+        doc_obj = render(z, notes)
+    doc_obj.write_pdf(path)
+    pages = len(doc_obj.pages)
+    sc, _ = _scale_params(z)
+    return {"pages": pages, "target": target, "z": z, "scale": sc, "notes": notes}
 
 
 # ======================================================================
@@ -748,6 +1251,7 @@ ul.ax li { margin: .1em 0; }
 .role { text-indent: 0; }
 .qa .q { font-weight: bold; color: #1F3A5F; }
 .qa .a { margin-bottom: 0; }
+.ln2 { border-bottom: .6pt solid #999; height: 9mm; margin-bottom: .4em; }
 """
 
 
@@ -795,9 +1299,16 @@ def build_oral_pdf(info: dict, c: dict, path: str):
             f"<p class='lbl2'>{_h(L['expected'])}</p>{qa}</section>"
         )
 
+    d_fields = "".join(f"<p class='lbl2'>{_h(f)}</p><div class='ln2'></div>" for f in L["disc_fields"])
+    d_sign = "".join(f"<tr><td>{_h(n)}</td><td></td></tr>" for n in info["students"])
+    disclosure = (f"<section class='stu-page'><h2 class='stu'>{_h(L['disc_title'])}</h2>"
+                  f"<p class='role'>{_h(L['disc_intro'])}</p>{d_fields}"
+                  f"<div class='callout'><p>{_h(L['disc_pledge'])}</p></div>"
+                  f"<table class='dt'><tr><th>{_h(L['student'])}</th><th>{_h(L['disc_sign'])}</th></tr>{d_sign}</table></section>")
+
     doc = f"""<!DOCTYPE html>
 <html lang="{'ar' if rtl else 'en'}" dir="{'rtl' if rtl else 'ltr'}">
-<head><meta charset="utf-8"><title>{_h(L['oral_file'])}</title><style>{_CSS}{_CSS_ORAL}</style></head>
+<head><meta charset="utf-8"><title>{_h(L['oral_file'])}</title><style>{_CSS}{_CSS_ORAL}{_footer_css(rtl, True)}</style></head>
 <body class="{'ar rtl' if rtl else 'en ltr'}">
 <p class="otitle">{_h(L['oral_file'])}</p>
 <p class="ometa"><b>{_h(info['topic_title'])}</b></p>
@@ -810,18 +1321,20 @@ def build_oral_pdf(info: dict, c: dict, path: str):
   {roles_rows}
 </table>
 {pages}
+{disclosure}
 </body></html>"""
     HTML(string=doc).write_pdf(path)
 
 
 # ======================================================================
 def build_documents(info: dict, content: dict, out_dir: str):
-    """يرجع (docx البحث، pdf البحث، pdf دليل المناقشة)."""
+    """يرجع (docx البحث، pdf البحث، pdf دليل المناقشة) ويضع info['layout'] بنتيجة ضبط الصفحات."""
     os.makedirs(out_dir, exist_ok=True)
     base = os.path.join(out_dir, f"Research_{info['code']}")
     docx_path, pdf_path = base + ".docx", base + ".pdf"
     oral_path = os.path.join(out_dir, f"Oral_Guide_{info['code']}.pdf")
-    build_docx(info, content, docx_path)
-    build_pdf(info, content, pdf_path)
+    layout = build_pdf(info, content, pdf_path)
+    info["layout"] = layout
+    build_docx(info, content, docx_path, scale=layout.get("scale", 1.0))
     build_oral_pdf(info, content, oral_path)
     return docx_path, pdf_path, oral_path

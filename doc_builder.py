@@ -750,7 +750,7 @@ def build_docx(info: dict, c: dict, path: str, scale: float = 1.0):
 
     # ================= الفهرس (حقل Word حقيقي يتحدّث بأرقام الصفحات) =================
     target = int(info.get("pages") or 25)
-    title_pages = target >= 22
+    title_pages = False  # صفحات العناوين المنفصلة تترك فراغاً
     applied_title = c["applied"]["title"] or L["applied"]
     toc_entries = [L["intro"], L["objectives_title"]]
     toc_entries += [f"{_axis_label(L, i)}: {_clean(a_)}"[:110] for i, a_ in enumerate(info["axes"])]
@@ -767,7 +767,7 @@ def build_docx(info: dict, c: dict, path: str, scale: float = 1.0):
             el.text = instr
         r._r.append(el)
 
-    H1(L["toc"], page_break=True, outline=None)
+    H1(L["toc"], page_break=False, outline=None)
     for k, text in enumerate(toc_entries):
         tp = doc.add_paragraph()
         _fmt_par(tp, rtl, None, 0, 4, 1.3)
@@ -783,7 +783,7 @@ def build_docx(info: dict, c: dict, path: str, scale: float = 1.0):
     doc.settings.element.append(upd)
 
     # ================= المقدمة =================
-    H1(L["intro"], page_break=True)
+    H1(L["intro"], page_break=False)
     cards([("5", L["cards"][0]), (str(len(sources)), L["cards"][1]),
            (f"{wc:,}", L["cards"][2]), (str(len(students)), L["cards"][3])])
     render_blocks(c["intro"])
@@ -793,7 +793,7 @@ def build_docx(info: dict, c: dict, path: str, scale: float = 1.0):
         callout(L["outcomes_title"], info["outcomes"])
 
     # ================= الأهداف والأسئلة =================
-    H1(L["objectives_title"], page_break=True)
+    H1(L["objectives_title"], page_break=False)
     callout(L["driving"], info["question"])
     if info.get("variables"):
         callout(L["variables_title"], info["variables"])
@@ -818,9 +818,9 @@ def build_docx(info: dict, c: dict, path: str, scale: float = 1.0):
             if used:
                 P(f"{L['chapter_sources']}: " + " ".join(f"[{n}]" for n in used),
                   size=body - 2, align="center", after=0)
-            P(label, size=body, bold=True, color=NAVY, after=6, border=GOLD, page_break=True)
+            P(label, size=body, bold=True, color=NAVY, after=6, border=GOLD, keep_next=True)
         else:
-            P(label, size=body + 2, bold=True, color=NAVY, after=4, border=GOLD, page_break=True,
+            P(label, size=body + 2, bold=True, color=NAVY, after=4, border=GOLD,
               outline=0, keep_next=True)
             PL(L["owner"], students[asg[i]], size=body - 1, after=3)
             if used:
@@ -828,10 +828,10 @@ def build_docx(info: dict, c: dict, path: str, scale: float = 1.0):
         render_blocks(c["axes"][i])
 
     # ================= التطبيقي والخاتمة والمراجع =================
-    H1(applied_title, page_break=True)
+    H1(applied_title, page_break=False)
     render_blocks((c.get("applied") or {}).get("blocks") or (c.get("applied") or {}).get("paragraphs"))
 
-    H1(L["conclusion"], page_break=True)
+    H1(L["conclusion"], page_break=False)
     render_blocks(c["conclusion"])
     if c.get("limitations"):
         P(L["limits_h"], size=body + 1, bold=True, color=NAVY, before=8, after=3, keep_next=True, outline=1)
@@ -841,7 +841,7 @@ def build_docx(info: dict, c: dict, path: str, scale: float = 1.0):
     for i, r in enumerate(c["recommendations"], 1):
         P(f"{i}. {r}", align="both", after=3, line=1.3)
 
-    H1(L["refs"], page_break=True)
+    H1(L["refs"], page_break=False)
     make_table(
         L["src_cols"],
         [[str(x["n"]), _clean(x["name"]) + (" — " + _clean(x["org"]) if x.get("org") else ""),
@@ -870,7 +870,7 @@ p { text-align: justify; margin: 0 0 .55em; text-indent: 1.3em; orphans: 3; wido
 h1 { color: #1F3A5F; font-size: 1.45em; margin: .9em 0 .5em; padding-bottom: .15em;
      border-bottom: 1.6pt solid #B08D3C; break-after: avoid; }
 h2 { color: #1F3A5F; font-size: 1.08em; margin: .8em 0 .2em; break-after: avoid; }
-h1.pb { break-before: page; margin-top: 0; }
+h1.pb { margin-top: .9em; }
 .owner { color: #B08D3C; font-weight: bold; text-indent: 0; margin-bottom: .3em; }
 .center { text-align: center; text-indent: 0; }
 .cover { text-align: center; break-after: page; }
@@ -888,7 +888,6 @@ table.tasks th { background: #1F3A5F; color: #fff; padding: 3pt 5pt; border: .6p
 table.tasks td { border: .6pt solid #8a93a0; padding: 3pt 6pt; text-align: start; }
 table.tasks td.c { text-align: center; width: 8%; }
 table.tasks tr:nth-child(even) td { background: #E8EEF5; }
-.tasks-page { break-after: page; }
 .tasks-page h1 { margin-top: 0; }
 .tasks-page table.tasks { font-size: 1em; line-height: 1.7; }
 .tasks-page table.tasks th { padding: 6pt 8pt; }
@@ -898,7 +897,7 @@ table.tasks tr:nth-child(even) td { background: #E8EEF5; }
 .toc a { color: inherit; text-decoration: none; display: block; }
 .toc a::after { content: leader('.') target-counter(attr(href), page); }
 .qa { background: #F3F6FA; border: .6pt solid #c9d3e0; border-radius: 4pt;
-      padding: 5pt 8pt; margin-bottom: .6em; break-inside: avoid; }
+      padding: 5pt 8pt; margin-bottom: .6em; break-inside: auto; }
 .qa p { text-indent: 0; margin: 0 0 .25em; }
 .refs p, .recs p { text-indent: 0; margin-bottom: .25em; }
 .cover { display: flex; flex-direction: column; justify-content: space-between; height: 236mm; }
@@ -911,7 +910,6 @@ table.tasks tr:nth-child(even) td { background: #E8EEF5; }
 .cover p.rule { width: 40%; height: 2pt; background: #B08D3C; margin: 0 auto .7em; }
 .cover .c-bot p { font-size: 1.08em; }
 .cover .c-bot .year { margin-top: .7em; font-size: 1.1em; }
-.tasks-page { display: flex; flex-direction: column; justify-content: center; height: 236mm; }
 .tasks-page h1 { text-align: center; font-size: 1.9em; margin: 0 0 .9em; }
 .tasks-page table.tasks { font-size: 1.1em; line-height: 1.7; table-layout: fixed; }
 .tasks-page table.tasks th { padding: 8pt; font-size: 1.05em; }
@@ -923,14 +921,14 @@ h3.sub { color: #1F3A5F; font-size: 1.06em; margin: .7em 0 .15em; break-after: a
 ul.bl { margin: .2em 0 .5em; padding: 0 1.4em; }
 ul.bl li { margin: .15em 0; text-align: justify; }
 p.tcap { text-indent: 0; text-align: center; font-weight: bold; color: #1F3A5F; margin: .5em 0 .15em; break-after: avoid; }
-table.dt { width: 100%; border-collapse: collapse; margin: .2em 0 .7em; font-size: .88em; line-height: 1.5; break-inside: avoid; }
+table.dt { width: 100%; border-collapse: collapse; margin: .2em 0 .7em; font-size: .88em; line-height: 1.5; break-inside: auto; }
 table.dt th { background: #1F3A5F; color: #fff; padding: 4pt 6pt; border: .6pt solid #1F3A5F; text-align: center; }
 table.dt td { border: .6pt solid #8a93a0; padding: 4pt 6pt; vertical-align: middle; text-align: start; }
 table.dt tr:nth-child(even) td { background: #E8EEF5; }
-div.callout { background: #FBF6E9; border: .8pt solid #B08D3C; border-radius: 4pt; padding: 5pt 9pt; margin: .5em 0 .8em; break-inside: avoid; }
+div.callout { background: #FBF6E9; border: .8pt solid #B08D3C; border-radius: 4pt; padding: 5pt 9pt; margin: .5em 0 .8em; break-inside: auto; }
 div.callout p.ct { color: #B08D3C; font-weight: bold; margin: 0 0 .15em; text-indent: 0; }
 div.callout p { text-indent: 0; margin: 0; }
-table.flow { width: 100%; border-collapse: separate; border-spacing: 0; margin: .2em 0 .7em; break-inside: avoid; }
+table.flow { width: 100%; border-collapse: separate; border-spacing: 0; margin: .2em 0 .7em; break-inside: auto; }
 table.flow td.st { background: #E8EEF5; border: .8pt solid #1F3A5F; border-radius: 4pt; padding: 5pt 6pt; text-align: center; font-size: .88em; line-height: 1.5; }
 table.flow td.ar { width: 6%; text-align: center; color: #B08D3C; font-weight: bold; font-size: 1.3em; }
 table.cards { width: 100%; border-collapse: separate; border-spacing: 6pt 0; margin: .2em 0 .8em; }
@@ -1023,6 +1021,15 @@ def _scale_css(rtl: bool, z: float) -> str:
     return f"body.{cls} {{ font-size: {F * sc:.2f}pt; line-height: {lh:.2f}; }}\n"
 
 
+def _page_fill(page) -> float:
+    """نسبة ارتفاع الصفحة المستخدمة فعلياً (حتى آخر سطر)."""
+    box = page._page_box
+    body = next(b for b in box.children if type(b).__name__ == "BlockBox")
+    last = max((b.position_y + b.height for b in body.descendants()
+                if type(b).__name__ in ("LineBox", "TableCellBox")), default=body.position_y)
+    return min(1.0, (last - body.position_y) / box.height)
+
+
 def build_pdf(info: dict, c: dict, path: str) -> dict:
     """يبني PDF البحث ويضبط حجم الخط ليطلع بعدد الصفحات المطلوب (25 أو 16) بالضبط."""
     from weasyprint import HTML  # استيراد متأخر حتى لا يتعطل البوت إن غابت المكتبات
@@ -1030,7 +1037,7 @@ def build_pdf(info: dict, c: dict, path: str) -> dict:
     rtl, L = _lang_pack(info)
     F = 14.5 if rtl else 11.0
     target = int(info.get("pages") or 25)
-    title_pages = target >= 22
+    title_pages = False  # صفحات العناوين المنفصلة تترك فراغاً
     students, asg = info["students"], info["assignments"]
     applied_title = c["applied"]["title"] or L["applied"]
     sources = _get_sources(c)
@@ -1106,14 +1113,15 @@ def build_pdf(info: dict, c: dict, path: str) -> dict:
         f"<li><b>{_h(_axis_label(L, i))}:</b> {_h(a)} — <i>{_h(students[asg[i]])}</i></li>"
         for i, a in enumerate(info["axes"])
     )
+    vars_html = (f"<div class='callout'><p class='ct'>{_h(L['variables_title'])}</p>"
+                 f"<p>{_h(info['variables'])}</p></div>") if info.get("variables") else ""
+    objs_html = (f"<h3 class='sub'>{_h(L['objectives_h'])}</h3><ul class='bl'>"
+                 + "".join(f"<li>{_h(o)}</li>" for o in objs) + "</ul>") if objs else ""
     obj_html = (f"<section class='sec' id='objs'><h1>{_h(L['objectives_title'])}</h1>"
                 f"<div class='callout'><p class='ct'>{_h(L['driving'])}</p><p>{_h(info['question'])}</p></div>"
-                + (f"<div class='callout'><p class='ct'>{_h(L['variables_title'])}</p><p>{_h(info['variables'])}</p></div>"
-                   if info.get("variables") else "")
-                + f"<h3 class='sub'>{_h(L['subq_h'])}</h3><ul class='bl'>{subq}</ul>"
-                + (f"<h3 class='sub'>{_h(L['objectives_h'])}</h3><ul class='bl'>"
-                   + "".join(f"<li>{_h(o)}</li>" for o in objs) + "</ul>" if objs else "")
-                + "</section>")
+                f"{vars_html}"
+                f"<h3 class='sub'>{_h(L['subq_h'])}</h3><ul class='bl'>{subq}</ul>"
+                f"{objs_html}</section>")
     toc.append((1, "objs", L["objectives_title"]))
 
     axes_html = ""
@@ -1203,38 +1211,31 @@ def build_pdf(info: dict, c: dict, path: str) -> dict:
     def render(z: float, notes: int = 0):
         return HTML(string=make_html(z, notes)).render()
 
-    best = None
-    top = render(1.0)
-    if len(top.pages) <= target:
-        best = (top, 1.0)
-    else:
-        floor_doc = render(0.0)
-        if len(floor_doc.pages) > target:
-            best = (floor_doc, 0.0)       # حتى أصغر خط لا يكفي: نسلّم كما هو
+    # أكبر خط يبقي العدد <= المطلوب = أقل فراغ ممكن في آخر صفحة
+    lo, hi = 0.0, 1.4
+    best = (render(lo), lo)
+    for _ in range(11):
+        mid = (lo + hi) / 2
+        d = render(mid)
+        if len(d.pages) <= target:
+            lo, best = mid, (d, mid)
         else:
-            best, lo, hi = (floor_doc, 0.0), 0.0, 1.0
-            for _ in range(7):
-                mid = (lo + hi) / 2
-                d = render(mid)
-                if len(d.pages) <= target:
-                    lo, best = mid, (d, mid)
-                else:
-                    hi = mid
+            hi = mid
     doc_obj, z = best
     notes = 0
-    if len(doc_obj.pages) < target:
-        notes = min(target - len(doc_obj.pages), 5)
-        doc_obj = render(z, notes)
+    fills = [_page_fill(p) for p in doc_obj.pages[1:]]  # بدون الغلاف
     doc_obj.write_pdf(path)
     pages = len(doc_obj.pages)
     sc, _ = _scale_params(z)
-    return {"pages": pages, "target": target, "z": z, "scale": sc, "notes": notes}
+    return {"pages": pages, "target": target, "z": z, "scale": sc, "notes": notes,
+            "min_fill": round(min(fills, default=1.0), 2)}
 
 
 # ======================================================================
 #                  PDF دليل المناقشة الشفوية (ملف مستقل)
 # ======================================================================
 _CSS_ORAL = """
+tr { break-inside: avoid; }
 @page :first { @bottom-center { content: counter(page); } }
 .otitle { background: #1F3A5F; color: #fff; text-align: center; font-size: 1.7em;
           font-weight: bold; padding: .3em; border-radius: 4pt; text-indent: 0; margin: 0 0 .4em; }
@@ -1244,7 +1245,7 @@ _CSS_ORAL = """
           padding: 5pt 9pt; margin: .7em 0; text-indent: 0; }
 h2.stu { background: #1F3A5F; color: #fff; padding: 3pt 9pt; border-radius: 4pt;
          font-size: 1.3em; margin: 0 0 .5em; }
-.stu-page { break-before: page; }
+.stu-page { margin-top: 1.2em; }
 .lbl2 { color: #B08D3C; font-weight: bold; margin: .7em 0 .2em; text-indent: 0; }
 ul.ax { list-style: none; margin: 0 0 .3em; padding: 0; }
 ul.ax li { margin: .1em 0; }

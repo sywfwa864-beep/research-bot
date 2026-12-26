@@ -1058,6 +1058,8 @@ async def _process_order_inner(app: Application, code: str):
         pg = ""
         if lay:
             pg = f" | PDF: {lay.get('pages')} صفحة"
+            if lay.get("min_fill", 1) < 0.8:
+                pg += f" ⚠️ فيه صفحة مملوءة {int(lay['min_fill'] * 100)}% فقط، راجعها"
             if lay.get("pages") != lay.get("target"):
                 pg += f" (المطلوب {lay.get('target')})"
         await app.bot.send_message(

@@ -37,6 +37,15 @@ SOURCES_GROUNDING = os.getenv("SOURCES_GROUNDING", "1") != "0"   # البحث ا
 
 
 def _targets(info: dict) -> dict:
+    n = len(info["axes"])
+    if n == 1:  # سؤال فردي
+        return dict(lo=1100, hi=1300, minimum=900, min_total=2000)
+    t = _base_targets(info)
+    k = 5 / n
+    return {key: (v if key == "min_total" else min(1600, int(v * k))) for key, v in t.items()}
+
+
+def _base_targets(info: dict) -> dict:
     if int(info.get("pages") or 25) <= 16:
         return dict(lo=500, hi=600, minimum=450, min_total=3300)
     return dict(lo=850, hi=1000, minimum=780, min_total=5200)
@@ -336,6 +345,13 @@ _BLOCKS_SPEC_EN = """Return valid JSON only: {"blocks": [ ... ]} where each item
 def _extra_ctx(info: dict, i) -> str:
     """تفاصيل المشروع التي يجب الالتزام بها (متغيرات الرياضيات، وطريقة تجارب الفيزياء)."""
     out = ""
+    if len(info["axes"]) != 5:
+        out += (f"\nعدد محاور هذا البحث {len(info['axes'])} فقط، لا خمسة؛ لا تضف محاور أخرى.\n"
+                if info["lang"] != "en" else
+                f"\nThis research has {len(info['axes'])} research question(s), not five; add no others.\n")
+    if len(info.get("students") or []) == 1:
+        out += ("\nالباحث طالب واحد وليس فريقاً: استخدم «الباحث» ولا تذكر «الفريق».\n"
+                if info["lang"] != "en" else "\nThe researcher is one student: never mention a team.\n")
     notes = info.get("axis_notes")
     if i is not None and notes and i < len(notes) and notes[i]:
         out += (f"\nتفاصيل هذا المحور من وثيقة المشروع (التزم بها في الشرح): {notes[i]}\n"
@@ -370,7 +386,7 @@ def _axis_prompt(info: dict, i: int, sources: list, lo: int, hi: int, minimum: i
 
 Topic: {info['topic_title']}
 Driving question: {info['question']}
-All five research questions (for context; avoid repeating what the others cover):
+All research questions (for context; avoid repeating what the others cover):
 {axes}
 {curr}
 Write now the section for research question {i + 1}: {info['axes'][i]}
@@ -399,7 +415,7 @@ Structure rules:
 
 الموضوع: {info['topic_title']}
 السؤال الرئيسي: {info['question']}
-محاور البحث الخمسة (للسياق فقط، تجنب تكرار ما ستغطيه المحاور الأخرى):
+محاور البحث (للسياق فقط، تجنب تكرار ما ستغطيه المحاور الأخرى):
 {axes}
 {curr}
 المطلوب كتابته الآن هو المحور رقم {i + 1}: {info['axes'][i]}
@@ -424,7 +440,7 @@ def _axes_text(info: dict, axes: list) -> str:
             parts.append(b.get("text", "") or " ".join(b.get("items", [])) or b.get("title", ""))
         return "\n".join(p for p in parts if p)
 
-    return "\n\n".join(f"[{i + 1}] {info['axes'][i]}\n{flat(axes[i])}" for i in range(5))
+    return "\n\n".join(f"[{i + 1}] {info['axes'][i]}\n{flat(axes[i])}" for i in range(len(info["axes"])))
 
 
 def _frame_prompt(info: dict, axes: list, sources: list) -> str:
@@ -433,7 +449,7 @@ def _frame_prompt(info: dict, axes: list, sources: list) -> str:
     curr = _curr_text(info) + _extra_ctx(info, None)
     applied_kinds = _applied_kinds(info)
     if info["lang"] == "en":
-        return f"""You are an expert Egyptian English teacher and academic writer. The five main sections of a school research project are written (below). Write the remaining parts, consistent with them.
+        return f"""You are an expert Egyptian English teacher and academic writer. The main sections of a school research project are written (below). Write the remaining parts, consistent with them.
 
 Topic: {info['topic_title']}
 Driving question: {info['question']}
@@ -454,7 +470,7 @@ Write (each part as a blocks list; allowed block types: h, p, ul, table, callout
 Do not invent dates, names, statistics or quotations. Plain text only.
 
 Return valid JSON only: {{"intro": {{"blocks": [...]}}, "applied": {{"title": "...", "blocks": [...]}}, "conclusion": {{"blocks": [...]}}, "recommendations": ["..."], "objectives": ["..."], "limitations": ["..."]}}"""
-    return f"""أنت معلم وباحث أكاديمي مصري خبير في مادة «{info['subject_name']}» للصف الثاني الثانوي. المحاور الخمسة لبحث مدرسي رسمي مكتوبة بالفعل (أدناه). اكتب بقية أجزاء البحث بما ينسجم معها.
+    return f"""أنت معلم وباحث أكاديمي مصري خبير في مادة «{info['subject_name']}» للصف الثاني الثانوي. محاور بحث مدرسي رسمي مكتوبة بالفعل (أدناه). اكتب بقية أجزاء البحث بما ينسجم معها.
 
 الموضوع: {info['topic_title']}
 السؤال الرئيسي: {info['question']}
@@ -573,7 +589,7 @@ async def _rebalance(info: dict, r: dict, sources: list):
         if tg["min_total"] <= total <= MAX_TOTAL:
             return
         if total < tg["min_total"]:
-            i = min(range(5), key=lambda k: _wc(r["axes"][k]))
+            i = min(range(len(info["axes"])), key=lambda k: _wc(r["axes"][k]))
             new = await _gen_axis(info, i, sources, lo=tg["lo"] + 170, hi=tg["hi"] + 170,
                                   minimum=tg["minimum"] + 160,
                                   extra="هذا المحور يجب أن يكون أطول وأكثر تفصيلاً من المعتاد.\n"
@@ -582,7 +598,7 @@ async def _rebalance(info: dict, r: dict, sources: list):
             if _wc(new) > _wc(r["axes"][i]):
                 r["axes"][i] = new
         else:
-            i = max(range(5), key=lambda k: _wc(r["axes"][k]))
+            i = max(range(len(info["axes"])), key=lambda k: _wc(r["axes"][k]))
             new = await _gen_axis(info, i, sources, lo=tg["lo"] - 130, hi=tg["hi"] - 150,
                                   minimum=tg["minimum"] - 140)
             if _wc(new) < _wc(r["axes"][i]):
@@ -768,7 +784,7 @@ async def generate_research(info: dict) -> dict:
             _save_cache(code, cache)
         return cache[key]
 
-    axes = list(await asyncio.gather(*[axis_task(i) for i in range(5)]))
+    axes = list(await asyncio.gather(*[axis_task(i) for i in range(len(info["axes"]))]))
 
     # 2) باقي الأجزاء + دليل المناقشة بالتوازي
     frame_raw, oral_raw = await asyncio.gather(

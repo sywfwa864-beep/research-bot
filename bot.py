@@ -44,7 +44,8 @@ OUT_DIR = os.path.join(db.DATA_DIR, "outputs")
 
 (MENU, SUBJECT, TOPIC, GOV, AREA, SCHOOL, TEACHER, TEAM_COUNT, NAMES,
  TEAM_NAME, DIST, MANUAL, PHONE, RECEIPT, RECOVER,
- REVIEW, EDIT_FIELD, EDIT_NAME_PICK, EDIT_NAME) = range(19)
+ REVIEW, EDIT_FIELD, EDIT_NAME_PICK, EDIT_NAME,
+ CUSTOM_TITLE, CUSTOM_Q, CUSTOM_AXES, MODE) = range(23)
 
 # الحقول النصية القابلة للتعديل في شاشة المراجعة: مفتاح الزر -> (الاسم الظاهر، مفتاح user_data)
 EDIT_FIELDS = {
@@ -275,6 +276,7 @@ async def use_free_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
             subject=ud["subject"], topic_idx=ud["topic_idx"], governorate=ud["gov"],
             area=ud["area"], school=ud["school"], teacher=ud["teacher"],
             students=ud["students"], team_name=ud["team_name"], assignments=ud["assignments"],
+        extra=ud.get("extra"),
         pages=ud.get("pages", 25),
             phone="", receipt_file_id=None, receipt_unique_id=None, price=0, free=1,
         ))
@@ -344,13 +346,28 @@ def clean_text(update: Update, minlen=2, maxlen=80):
     return t if minlen <= len(t) <= maxlen else None
 
 
+def pick_topic(subject: str, idx: int, extra: dict) -> dict:
+    """الموضوع الفعلي: رسمي أو من المعلم، ومقصور على سؤال واحد في وضع السؤال الفردي."""
+    t = extra["custom"] if idx < 0 else SUBJECTS[subject]["topics"][idx]
+    k = extra.get("only")
+    if k is None:
+        return t
+    notes = t.get("notes")
+    return {**t, "question": t["axes"][k], "axes": [t["axes"][k]],
+            "notes": [notes[k]] if notes else None}
+
+
 def topic_of(o: dict) -> dict:
-    return SUBJECTS[o["subject"]]["topics"][o["topic_idx"]]
+    return pick_topic(o["subject"], o["topic_idx"], o.get("extra") or {})
+
+
+def ud_topic(ud: dict) -> dict:
+    return pick_topic(ud["subject"], ud["topic_idx"], ud.get("extra") or {})
 
 
 def build_info(o: dict) -> dict:
     s = SUBJECTS[o["subject"]]
-    t = s["topics"][o["topic_idx"]]
+    t = topic_of(o)
     return dict(
         code=o["code"], lang=s["lang"], subject_name=s["name"],
         topic_title=t["title"], question=t["question"], axes=t["axes"],
@@ -358,7 +375,8 @@ def build_info(o: dict) -> dict:
         teacher=o["teacher"], students=o["students"], team_name=o["team_name"],
         assignments=o["assignments"], pages=o.get("pages") or 25,
         axis_notes=t.get("notes"), variables=t.get("variables"),
-        **get_curriculum(o["subject"], o["topic_idx"]),
+        **(get_curriculum(o["subject"], o["topic_idx"]) if o["topic_idx"] >= 0
+           else {"curriculum": "", "outcomes": ""}),
     )
 
 
@@ -434,7 +452,8 @@ async def on_subject(update: Update, context: ContextTypes.DEFAULT_TYPE):
     lines = [f"{i + 1}. {e(t['title'])}" for i, t in enumerate(subj["topics"])]
     text = f"📌 <b>{e(subj['name'])}</b>\nاختر رقم الموضوع:\n\n" + "\n".join(lines)
     nums = [Btn(str(i + 1), callback_data=f"top:{i}") for i in range(len(subj["topics"]))]
-    rows = [nums[:5], nums[5:], [Btn("🔙 رجوع", callback_data="back:sub")]]
+    rows = [nums[:5], nums[5:], [Btn("✍️ بحث اختاره المعلم", callback_data="top:custom")],
+            [Btn("🔙 رجوع", callback_data="back:sub")]]
     if editing:
         rows.append([Btn("↩️ إلغاء التعديل والرجوع للمراجعة", callback_data="rv:back")])
     await q.edit_message_text(text, parse_mode=H, reply_markup=Markup(rows))
@@ -444,21 +463,109 @@ async def on_subject(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def on_topic(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
     await q.answer()
-    idx = int(q.data.split(":")[1])
+    ud = context.user_data
+    pick = q.data.split(":")[1]
+    if pick == "custom":
+        await strip_kb(q)
+        await say(update, context, "✍️ اكتب <b>عنوان البحث</b> الذي اختاره المعلم:")
+        return CUSTOM_TITLE
+    if "pending_subject" in ud:
+        ud["subject"] = ud.pop("pending_subject")
+    ud["topic_idx"] = int(pick)
+    ud["extra"] = {}
+    await strip_kb(q)
+    return await ask_mode(update, context)
+
+
+async def got_ctitle(update, context):
+    t = clean_text(update, 3, 100)
+    if not t:
+        await say(update, context, "العنوان يكون من 3 إلى 100 حرف.")
+        return CUSTOM_TITLE
+    context.user_data["draft"] = {"title": t}
+    await say(update, context, "❓ اكتب <b>السؤال الرئيسي</b>:")
+    return CUSTOM_Q
+
+
+async def got_cq(update, context):
+    t = clean_text(update, 8, 350)
+    if not t:
+        await say(update, context, "السؤال يكون من 8 إلى 350 حرفاً.")
+        return CUSTOM_Q
+    context.user_data["draft"]["question"] = t
+    await say(update, context,
+              "📌 ابعت <b>الأسئلة الفرعية</b> في رسالة واحدة، كل سؤال في سطر (من 1 إلى 5 أسئلة):")
+    return CUSTOM_AXES
+
+
+async def got_caxes(update, context):
+    lines = [re.sub(r"^\s*(?:[0-9٠-٩]+\s*[.\-)\u0640:]|[-•▪*])\s*", "", x).strip()
+             for x in (update.message.text or "").splitlines()]
+    lines = [x for x in lines if x]
+    if not 1 <= len(lines) <= 5 or any(not 8 <= len(x) <= 250 for x in lines):
+        await say(update, context, "⚠️ من 1 إلى 5 أسئلة، كل سؤال في سطر (8 إلى 250 حرفاً). ابعتها تاني.")
+        return CUSTOM_AXES
     ud = context.user_data
     if "pending_subject" in ud:
         ud["subject"] = ud.pop("pending_subject")
-    ud["topic_idx"] = idx
-    t = SUBJECTS[ud["subject"]]["topics"][idx]
+    ud["topic_idx"] = -1
+    ud["extra"] = {"custom": {**ud.pop("draft"), "axes": lines}}
+    return await ask_mode(update, context)
+
+
+async def ask_mode(update, context):
+    t = ud_topic(context.user_data)
     axes = "\n".join(f"{i + 1}. {e(a)}" for i, a in enumerate(t["axes"]))
-    await q.edit_message_text(
-        f"✅ <b>الموضوع:</b> {e(t['title'])}\n\n❓ {e(t['question'])}\n\n📌 <b>المحاور:</b>\n{axes}",
-        parse_mode=H,
-    )
-    if ud.pop("editing_topic", None):
+    rows = [[Btn("👤 بحث كامل لوحدي", callback_data="mode:solo")],
+            [Btn("🎯 سؤالي الفردي فقط", callback_data="mode:single")]]
+    if len(t["axes"]) >= 2:
+        rows.insert(0, [Btn("👥 بحث لفريق", callback_data="mode:team")])
+    await say(update, context,
+              f"✅ <b>الموضوع:</b> {e(t['title'])}\n\n❓ {e(t['question'])}\n\n"
+              f"📌 <b>المحاور:</b>\n{axes}\n\nتحب البحث يكون إزاي؟", Markup(rows))
+    return MODE
+
+
+async def mode_cb(update, context):
+    q = update.callback_query
+    await q.answer()
+    await strip_kb(q)
+    ud = context.user_data
+    kind, val = q.data.split(":")
+    axes = ud_topic({**ud, "extra": {k: v for k, v in ud["extra"].items() if k != "only"}})["axes"]
+    if val == "single":
+        rows = [[Btn(f"{i + 1}. {a[:45]}", callback_data=f"one:{i}")] for i, a in enumerate(axes)]
+        await say(update, context, "🎯 اختر سؤالك:", Markup(rows))
+        return MODE
+    old = ud.get("mode")
+    if kind == "one":
+        ud["extra"]["only"] = int(val)
+        ud["mode"], ud["pages"] = "single", 8
+    else:
+        ud["mode"] = val
+        if ud.get("pages") == 8:
+            ud["pages"] = 25
+    if not ud.pop("editing_topic", None):
+        await say(update, context, "🏫 اكتب اسم <b>المحافظة</b>:")
+        return GOV
+    n_axes = len(ud_topic(ud)["axes"])
+    if ud["mode"] != "team":
+        ud.update(n=1, students=ud["students"][:1], team_name="", assignments=[0] * n_axes)
         return await show_review(update, context)
-    await say(update, context, "🏫 اكتب اسم <b>المحافظة</b>:")
-    return GOV
+    n = len(ud["students"])
+    if old == "team" and n <= n_axes:
+        ud["assignments"] = [i % n for i in range(n_axes)]
+        return await show_review(update, context)
+    ud.pop("team_name", None)
+    ud.pop("assignments", None)
+    await say(update, context, "👥 كم عدد أفراد الفريق؟", count_kb(ud))
+    return TEAM_COUNT
+
+
+def count_kb(ud):
+    most = len(ud_topic(ud)["axes"])
+    low = 3 if most >= 3 else 2
+    return Markup([[Btn(f"{n} طلاب", callback_data=f"cnt:{n}") for n in range(low, min(5, most) + 1)]])
 
 
 async def got_gov(update, context):
@@ -496,11 +603,13 @@ async def got_teacher(update, context):
     if not t:
         await say(update, context, "من فضلك اكتب اسم المعلم بشكل صحيح.")
         return TEACHER
-    context.user_data["teacher"] = t
-    kb = Markup([[Btn("3 طلاب", callback_data="cnt:3"),
-                  Btn("4 طلاب", callback_data="cnt:4"),
-                  Btn("5 طلاب", callback_data="cnt:5")]])
-    await say(update, context, "👥 كم عدد أفراد الفريق؟", kb)
+    ud = context.user_data
+    ud["teacher"] = t
+    if ud.get("mode") in ("solo", "single"):
+        ud.update(n=1, students=[], team_name="")
+        await say(update, context, "✍️ اكتب <b>اسمك</b> كما سيظهر على الغلاف:")
+        return NAMES
+    await say(update, context, "👥 كم عدد أفراد الفريق؟", count_kb(ud))
     return TEAM_COUNT
 
 
@@ -528,6 +637,9 @@ async def got_name(update, context):
     if i < n:
         await say(update, context, f"✍️ اكتب اسم الطالب <b>{ORD[i]}</b> (رقم {i + 1} من {n}):")
         return NAMES
+    if ud.get("mode") in ("solo", "single"):
+        ud["assignments"] = [0] * len(ud_topic(ud)["axes"])
+        return await show_review(update, context)
     if "team_name" in ud:  # وضع التعديل: اسم الفريق موجود بالفعل
         return await ask_dist(update, context)
     kb = Markup([[Btn("تخطي (اقتراح اسم تلقائي)", callback_data="team:skip")]])
@@ -543,7 +655,7 @@ async def ask_dist(update, context):
     if "assignments" in context.user_data:  # وضع التعديل
         rows.append([Btn("↩️ إلغاء والرجوع للمراجعة", callback_data="rv:back")])
     kb = Markup(rows)
-    await say(update, context, "📋 كيف تريد توزيع <b>المحاور الخمسة</b> على أفراد الفريق؟", kb)
+    await say(update, context, "📋 كيف تريد توزيع <b>المحاور</b> على أفراد الفريق؟", kb)
     return DIST
 
 
@@ -573,7 +685,7 @@ async def dist_cb(update, context):
     ud = context.user_data
     if q.data == "dist:auto":
         n = ud["n"]
-        ud["assignments"] = [i % n for i in range(5)]
+        ud["assignments"] = [i % n for i in range(len(ud_topic(ud)["axes"]))]
         return await show_review(update, context)
     ud["asg"] = []
     return await ask_axis(update, context)
@@ -582,10 +694,11 @@ async def dist_cb(update, context):
 async def ask_axis(update, context):
     ud = context.user_data
     i = len(ud["asg"])
-    axis = SUBJECTS[ud["subject"]]["topics"][ud["topic_idx"]]["axes"][i]
+    axes = ud_topic(ud)["axes"]
+    axis = axes[i]
     rows = [[Btn(name, callback_data=f"asg:{j}")] for j, name in enumerate(ud["students"])]
     await say(update, context,
-              f"✍️ <b>المحور {i + 1} من 5</b>\n{e(axis)}\n\nمن الطالب المسؤول عنه؟", Markup(rows))
+              f"✍️ <b>المحور {i + 1} من {len(axes)}</b>\n{e(axis)}\n\nمن الطالب المسؤول عنه؟", Markup(rows))
     return MANUAL
 
 
@@ -595,7 +708,7 @@ async def manual_cb(update, context):
     await strip_kb(q)
     ud = context.user_data
     ud["asg"].append(int(q.data.split(":")[1]))
-    if len(ud["asg"]) < 5:
+    if len(ud["asg"]) < len(ud_topic(ud)["axes"]):
         return await ask_axis(update, context)
     if set(ud["asg"]) != set(range(ud["n"])):
         ud["asg"] = []
@@ -605,8 +718,8 @@ async def manual_cb(update, context):
     return await show_review(update, context)
 
 
-def review_kb():
-    return Markup([
+def review_kb(mode=None):
+    rows = [
         [Btn("✅ تأكيد ومتابعة للدفع", callback_data="rv:ok")],
         [Btn("🎯 المادة/الموضوع", callback_data="rv:topic"),
          Btn("📍 المحافظة", callback_data="rv:gov")],
@@ -618,14 +731,19 @@ def review_kb():
          Btn("📋 توزيع المحاور", callback_data="rv:dist")],
         [Btn("🔢 عدد الأفراد", callback_data="rv:count"),
          Btn("📄 عدد الصفحات", callback_data="rv:pages")],
-    ])
+    ]
+    if mode in ("solo", "single"):  # لا فريق ولا توزيع
+        hidden = {"rv:team", "rv:dist", "rv:count"} | ({"rv:pages"} if mode == "single" else set())
+        rows = [[b for b in r if b.callback_data not in hidden] for r in rows]
+    return Markup([r for r in rows if r])
 
 
 async def show_review(update, context):
     """شاشة المراجعة: معاينة الغلاف + أزرار لتعديل أي بيان قبل الدفع."""
     ud = context.user_data
     s = SUBJECTS[ud["subject"]]
-    t = s["topics"][ud["topic_idx"]]
+    t = ud_topic(ud)
+    solo = ud.get("mode") in ("solo", "single")
     students = "\n".join(f"{i + 1}. {e(n)}" for i, n in enumerate(ud["students"]))
     tasks = "\n".join(
         f"{i + 1}. {e(a)}\n   ↳ 👤 <b>{e(ud['students'][ud['assignments'][i]])}</b>"
@@ -639,14 +757,14 @@ async def show_review(update, context):
         f"📍 محافظة {e(ud['gov'])} — إدارة {e(ud['area'])} التعليمية\n"
         f"📚 المادة: {e(s['name'])}\n"
         f"🎯 الموضوع: <b>{e(t['title'])}</b>\n"
-        f"🏷️ الفريق: {e(ud['team_name'])}\n"
+        + ("" if solo else f"🏷️ الفريق: {e(ud['team_name'])}\n") +
         f"👨‍🏫 المعلم المشرف: {e(ud['teacher'])}\n"
         f"📄 عدد صفحات البحث: <b>{ud.get('pages', 25)}</b>\n\n"
-        f"👥 <b>أعضاء الفريق</b>\n{students}\n\n"
+        f"👥 <b>{'الطالب' if solo else 'أعضاء الفريق'}</b>\n{students}\n\n"
         "📋 <b>جدول توزيع المهام</b>\n"
         f"{tasks}"
     )
-    await say(update, context, preview, review_kb())
+    await say(update, context, preview, review_kb(ud.get("mode")))
     return REVIEW
 
 
@@ -698,9 +816,8 @@ async def review_cb(update, context):
     if action == "dist":
         return await ask_dist(update, context)
     if action == "count":
-        rows = [[Btn("3 طلاب", callback_data="cnt:3"), Btn("4 طلاب", callback_data="cnt:4"),
-                 Btn("5 طلاب", callback_data="cnt:5")],
-                [Btn("↩️ إلغاء والرجوع للمراجعة", callback_data="rv:back")]]
+        rows = list(count_kb(ud).inline_keyboard)
+        rows.append([Btn("↩️ إلغاء والرجوع للمراجعة", callback_data="rv:back")])
         await say(update, context,
                   "🔢 اختر عدد الأفراد الجديد.\n⚠️ بعد الاختيار ستكتب أسماء الطلاب من جديد وتوزع المحاور من جديد.",
                   Markup(rows))
@@ -718,7 +835,8 @@ async def review_back_cb(update, context):
     await q.answer()
     await strip_kb(q)
     ud = context.user_data
-    for k in ("editing_topic", "pending_subject", "edit_field", "edit_idx", "asg"):
+    for k in ("editing_topic", "pending_subject", "edit_field", "edit_idx", "asg",
+              "pending_extra", "draft"):
         ud.pop(k, None)
     if "assignments" not in ud or "students" not in ud:
         await say(update, context, "انتهت الجلسة. أرسل /start للبدء من جديد.")
@@ -805,6 +923,7 @@ async def got_receipt(update, context):
         subject=ud["subject"], topic_idx=ud["topic_idx"], governorate=ud["gov"],
         area=ud["area"], school=ud["school"], teacher=ud["teacher"],
         students=ud["students"], team_name=ud["team_name"], assignments=ud["assignments"],
+        extra=ud.get("extra"),
         pages=ud.get("pages", 25),
         phone=ud["phone"], receipt_file_id=photo.file_id,
         receipt_unique_id=photo.file_unique_id, price=PRICE,
@@ -864,7 +983,7 @@ def _admin_caption(o: dict) -> str:
             (f"الموضوع: {topic}",) * 2,
             (f"المدرسة: {school}",) * 2,
             (f"المعلم: {o['teacher']}",) * 2,
-            (f"الفريق: {o['team_name']}",) * 2,
+            (f"الفريق: {o['team_name'] or 'بدون (طالب واحد)'}",) * 2,
             (f"الصفحات المطلوبة: {o.get('pages') or 25}",) * 2,
             (f"الطلاب: {students}",) * 2,
             (pay,) * 2,
@@ -1392,14 +1511,18 @@ def main():
                    CallbackQueryHandler(recover_cb, pattern=r"^menu:recover$")],
             SUBJECT: [CallbackQueryHandler(on_subject, pattern=r"^sub:"),
                        CallbackQueryHandler(review_back_cb, pattern=r"^rv:(back|edit)$")],
-            TOPIC: [CallbackQueryHandler(on_topic, pattern=r"^top:\d+$"),
+            TOPIC: [CallbackQueryHandler(on_topic, pattern=r"^top:(\d+|custom)$"),
                     CallbackQueryHandler(new_cb, pattern=r"^back:sub$"),
                     CallbackQueryHandler(review_back_cb, pattern=r"^rv:(back|edit)$")],
+            CUSTOM_TITLE: [MessageHandler(text_only, got_ctitle)],
+            CUSTOM_Q: [MessageHandler(text_only, got_cq)],
+            CUSTOM_AXES: [MessageHandler(text_only, got_caxes)],
+            MODE: [CallbackQueryHandler(mode_cb, pattern=r"^(mode:(team|solo|single)|one:\d)$")],
             GOV: [MessageHandler(text_only, got_gov)],
             AREA: [MessageHandler(text_only, got_area)],
             SCHOOL: [MessageHandler(text_only, got_school)],
             TEACHER: [MessageHandler(text_only, got_teacher)],
-            TEAM_COUNT: [CallbackQueryHandler(got_count, pattern=r"^cnt:[345]$"),
+            TEAM_COUNT: [CallbackQueryHandler(got_count, pattern=r"^cnt:[2345]$"),
                          CallbackQueryHandler(review_back_cb, pattern=r"^rv:(back|edit)$")],
             NAMES: [MessageHandler(text_only, got_name)],
             TEAM_NAME: [CallbackQueryHandler(skip_team_name, pattern=r"^team:skip$"),

@@ -145,6 +145,15 @@ L_EN = {
 
 
 def _lang_pack(info):
+    rtl, L = _base_lang_pack(info)
+    if len(info.get("students") or []) == 1:  # بحث فردي: لا ذكر للفريق
+        L = dict(L)
+        L["students"] = "إعداد الطالب" if rtl else "Prepared by"
+        L["cards"] = list(L["cards"][:3]) + ["باحث" if rtl else "researcher"]
+    return rtl, L
+
+
+def _base_lang_pack(info):
     rtl = info["lang"] == "ar"
     return rtl, (L_AR if rtl else L_EN)
 
@@ -561,7 +570,8 @@ def build_docx(info: dict, c: dict, path: str, scale: float = 1.0):
     P(f"{L['driving']}: {info['question']}", size=cb, italic=True,
       align="center", after=22 * k, line=1.25)
 
-    PL(L["team"], info["team_name"], size=cb + 1, align="center", before=18 * k, after=3 * k)
+    if info["team_name"]:
+        PL(L["team"], info["team_name"], size=cb + 1, align="center", before=18 * k, after=3 * k)
     PL(L["teacher"], info["teacher"], size=cb + 1, align="center", after=3 * k)
     P(L["students"] + ":", size=cb + 1, bold=True, color=NAVY, align="center", after=1 * k)
     for i, name in enumerate(students, 1):
@@ -623,7 +633,8 @@ def build_docx(info: dict, c: dict, path: str, scale: float = 1.0):
             _fmt_par(cp, rtl, "center" if ci != 1 else None, 4, 4, 1.2)
             _fmt_run(cp.add_run(_clean(v)), font, small, ci == 0, False, None, rtl)
 
-    PL(L["team"], info["team_name"], size=cb, align="center", before=18, after=3)
+    if info["team_name"]:
+        PL(L["team"], info["team_name"], size=cb, align="center", before=18, after=3)
     P(f"{L['year']}: {_academic_year()}", size=cb, bold=True, color=NAVY,
       align="center", before=2, after=0)
 
@@ -784,7 +795,7 @@ def build_docx(info: dict, c: dict, path: str, scale: float = 1.0):
 
     # ================= المقدمة =================
     H1(L["intro"], page_break=False)
-    cards([("5", L["cards"][0]), (str(len(sources)), L["cards"][1]),
+    cards([(str(len(info["axes"])), L["cards"][0]), (str(len(sources)), L["cards"][1]),
            (f"{wc:,}", L["cards"][2]), (str(len(students)), L["cards"][3])])
     render_blocks(c["intro"])
     if info.get("curriculum"):
@@ -1030,6 +1041,18 @@ def _page_fill(page) -> float:
     return min(1.0, (last - body.position_y) / box.height)
 
 
+def _team_p(info, L, cls):
+    if not info["team_name"]:
+        return ""
+    return f'<p class="{cls}"><span class="lbl">{_h(L["team"])}:</span> {_h(info["team_name"])}</p>'
+
+
+def _team_inline(info, L):
+    if not info["team_name"]:
+        return ""
+    return f"<b>{_h(L['team'])}:</b> {_h(info['team_name'])} &nbsp;|&nbsp; "
+
+
 def build_pdf(info: dict, c: dict, path: str) -> dict:
     """يبني PDF البحث ويضبط حجم الخط ليطلع بعدد الصفحات المطلوب (25 أو 16) بالضبط."""
     from weasyprint import HTML  # استيراد متأخر حتى لا يتعطل البوت إن غابت المكتبات
@@ -1069,7 +1092,7 @@ def build_pdf(info: dict, c: dict, path: str) -> dict:
   </div>
   <div class="c-bot">
     <p class="rule"></p>
-    <p><span class="lbl">{_h(L['team'])}:</span> {_h(info['team_name'])}</p>
+    {_team_p(info, L, "")}
     <p><span class="lbl">{_h(L['teacher'])}:</span> {_h(info['teacher'])}</p>
     <p><span class="lbl">{_h(L['students'])}:</span><br>{student_list}</p>
     <p class="lbl year">{_h(L['year'])}: {_academic_year()}</p>
@@ -1084,7 +1107,7 @@ def build_pdf(info: dict, c: dict, path: str) -> dict:
     <tr><th>{_h(L['no'])}</th><th>{_h(L['axis_col'])}</th><th>{_h(L['student_col'])}</th></tr>
     {rows}
   </table>
-  <p class="foot"><span class="lbl">{_h(L['team'])}:</span> {_h(info['team_name'])}</p>
+  {_team_p(info, L, "foot")}
   <p class="foot lbl">{_h(L['year'])}: {_academic_year()}</p>
 </section>"""
 
@@ -1093,7 +1116,7 @@ def build_pdf(info: dict, c: dict, path: str) -> dict:
     heads_intro, heads_applied, heads_concl = [], [], []
     cards = "".join(
         f"<td><b>{v}</b><span>{_h(lbl)}</span></td>"
-        for v, lbl in zip((5, len(sources), f"{wc:,}", len(students)), L["cards"])
+        for v, lbl in zip((len(info["axes"]), len(sources), f"{wc:,}", len(students)), L["cards"])
     )
     curriculum = ""
     if info.get("curriculum"):
@@ -1314,7 +1337,7 @@ def build_oral_pdf(info: dict, c: dict, path: str):
 <p class="otitle">{_h(L['oral_file'])}</p>
 <p class="ometa"><b>{_h(info['topic_title'])}</b></p>
 <p class="ometa">{_h(L['school'].format(school=info['school']))}</p>
-<p class="ometa"><b>{_h(L['team'])}:</b> {_h(info['team_name'])} &nbsp;|&nbsp; <b>{_h(L['teacher'])}:</b> {_h(info['teacher'])}</p>
+<p class="ometa">{_team_inline(info, L)}<b>{_h(L['teacher'])}:</b> {_h(info['teacher'])}</p>
 <p class="ointro">{_h(L['oral_intro'])}</p>
 <h2>{_h(L['roles_table'])}</h2>
 <table class="tasks">

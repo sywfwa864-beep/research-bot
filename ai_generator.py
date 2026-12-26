@@ -32,14 +32,14 @@ MAX_CALL_ATTEMPTS = 8
 PARALLEL = max(1, int(os.getenv("GEMINI_PARALLEL", "3") or 3))
 
 # طول متن البحث (مقدمة + محاور + تطبيقي + خاتمة + توصيات) المطلوب 3000-5000 مع هامش أمان
-MAX_TOTAL = 4800
+MAX_TOTAL = 7000
 SOURCES_GROUNDING = os.getenv("SOURCES_GROUNDING", "1") != "0"   # البحث الحي عن المصادر
 
 
 def _targets(info: dict) -> dict:
     if int(info.get("pages") or 25) <= 16:
-        return dict(lo=440, hi=520, minimum=400, min_total=3100)
-    return dict(lo=550, hi=650, minimum=520, min_total=3300)
+        return dict(lo=500, hi=600, minimum=450, min_total=3300)
+    return dict(lo=850, hi=1000, minimum=780, min_total=5200)
 
 DATA_DIR = os.getenv("DATA_DIR", "./data")
 _client = None

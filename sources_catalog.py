@@ -85,7 +85,40 @@ CATALOG["phys"] = [
     {"name": "CERN", "org": "CERN", "url": "https://home.cern", "use": "مصدر رسمي للفيزياء الحديثة."},
 ]
 
+def _src(name, org, url, use):
+    return {"name": name, "org": org, "url": url, "use": use}
+
+
+CATALOG["chem"] = [
+    _src("LibreTexts Chemistry", "LibreTexts", "https://chem.libretexts.org", "شرح المفاهيم والقوانين الكيميائية."),
+    _src("PubChem", "NIH", "https://pubchem.ncbi.nlm.nih.gov", "خواص المواد وبيانات السلامة."),
+    _src("NIST Chemistry WebBook", "NIST", "https://webbook.nist.gov", "قيم ثرموديناميكية مرجعية."),
+    _src("PhET Interactive Simulations", "University of Colorado", "https://phet.colorado.edu", "محاكاة التجارب."),
+]
+CATALOG["acc"] = [
+    _src("IFRS Foundation", "IFRS", "https://www.ifrs.org", "المعايير المحاسبية الدولية."),
+    _src("OpenStax Principles of Accounting", "OpenStax", "https://openstax.org/subjects/business", "مفاهيم وأمثلة محاسبية."),
+    _src("Investopedia", "Investopedia", "https://www.investopedia.com", "تعريف المصطلحات المالية."),
+]
+CATALOG["bus"] = [
+    _src("OpenStax Business", "OpenStax", "https://openstax.org/subjects/business", "مفاهيم الإدارة والأعمال."),
+    _src("جهاز تنمية المشروعات", "MSMEDA", "https://www.msmeda.org.eg", "المشروعات الصغيرة في مصر."),
+    _src("OECD", "OECD", "https://www.oecd.org", "تقارير عن المشروعات والحوكمة."),
+]
+CATALOG["fr"] = [
+    _src("TV5MONDE — Apprendre le français", "TV5MONDE", "https://apprendre.tv5monde.com", "Vocabulaire et exercices."),
+    _src("RFI — Français facile", "RFI", "https://francaisfacile.rfi.fr", "Textes en français simple."),
+    _src("Le Robert", "Le Robert", "https://dictionnaire.lerobert.com", "Vérification des mots."),
+]
+CATALOG["de"] = [
+    _src("Goethe-Institut", "Goethe-Institut", "https://www.goethe.de", "Sprache und Kultur."),
+    _src("DW Deutsch lernen", "Deutsche Welle", "https://learngerman.dw.com", "Einfache Texte und Übungen."),
+    _src("Duden", "Duden", "https://www.duden.de", "Rechtschreibung und Bedeutung."),
+]
+
 SUBJECT_KEYS = {
+    "الكيمياء": "chem", "المحاسبة": "acc", "إدارة الأعمال": "bus",
+    "اللغة الفرنسية": "fr", "اللغة الألمانية": "de",
     "الرياضيات": "math",
     "الفيزياء": "phys",
     "اللغة العربية": "ar",

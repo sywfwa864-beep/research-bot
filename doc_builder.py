@@ -144,18 +144,26 @@ L_EN = {
 }
 
 
+L_FR = {**L_EN, **{'republic': 'République Arabe d’Égypte', 'ministry': 'Ministère de l’Éducation', 'directorate': 'Direction de l’Éducation de {gov}', 'area': 'Administration éducative de {area}', 'school': 'École {school}', 'grade': '2e année secondaire – Baccalauréat égyptien', 'project': 'Projet de recherche', 'subject': 'Matière : {subject}', 'driving': 'La question principale', 'team': 'Nom de l’équipe', 'teacher': 'Professeur responsable', 'students': 'Membres de l’équipe', 'year': 'Année scolaire', 'tasks': 'Répartition des tâches', 'no': 'N°', 'axis_col': 'Question de recherche', 'student_col': 'Élève responsable', 'toc': 'Sommaire', 'intro': 'Introduction', 'axes_title': 'Questions de recherche', 'axis': 'Question {n}', 'owner': 'Élève responsable', 'applied': 'Partie pratique', 'conclusion': 'Conclusion et résultats', 'recs': 'Recommandations', 'refs': 'Références', 'oral': 'Guide de discussion orale', 'oral_note': 'Questions et réponses pour préparer la discussion.', 'q': 'Question', 'a': 'Réponse modèle', 'student': 'Élève', 'chapter_sources': 'Sources de cette partie', 'variables_title': 'Variables', 'objectives_title': 'Objectifs et questions', 'objectives_h': 'Objectifs de la recherche', 'subq_h': 'Questions et répartition', 'limits_h': 'Limites de l’étude', 'notes_title': 'Notes du professeur', 'accessed': 'Consulté le', 'disc_title': 'Déclaration d’usage de l’IA (facultatif)', 'disc_intro': 'Remplissez ce formulaire si l’école le demande.', 'disc_pledge': 'Nous avons vérifié ce travail et ses sources et nous en sommes responsables.', 'disc_sign': 'Signature', 'curriculum_title': 'Lien avec le programme', 'outcomes_title': 'Objectifs d’apprentissage', 'page_word': 'Page', 'of_word': 'sur', 'oral_file': 'Guide de discussion orale', 'oral_intro': 'Lisez votre rôle et les réponses modèles avant la discussion.', 'roles_table': 'Rôles de l’équipe', 'role_col': 'Questions traitées', 'axes_done': 'Vos questions', 'contrib': 'Votre travail', 'expected': 'Questions probables du professeur', 'src_cols': ['N°', 'Source et éditeur', 'Lien', 'Utilisation'], 'disc_fields': ['Outil utilisé', 'Objectif', 'Parties concernées', 'Comment nous avons vérifié'], 'cards': ['questions', 'sources', 'mots env.', 'élèves']},
+        'ords': ['1', '2', '3', '4', '5']}
+
+
+L_DE = {**L_EN, **{'republic': 'Arabische Republik Ägypten', 'ministry': 'Ministerium für Bildung', 'directorate': 'Bildungsdirektion {gov}', 'area': 'Bildungsverwaltung {area}', 'school': '{school} Schule', 'grade': '2. Sekundarstufe – Ägyptisches Baccalaureat', 'project': 'Forschungsprojekt', 'subject': 'Fach: {subject}', 'driving': 'Die Leitfrage', 'team': 'Teamname', 'teacher': 'Betreuende Lehrkraft', 'students': 'Teammitglieder', 'year': 'Schuljahr', 'tasks': 'Aufgabenverteilung', 'no': 'Nr.', 'axis_col': 'Forschungsfrage', 'student_col': 'Verantwortlich', 'toc': 'Inhalt', 'intro': 'Einleitung', 'axes_title': 'Forschungsfragen', 'axis': 'Frage {n}', 'owner': 'Verantwortlich', 'applied': 'Praktischer Teil', 'conclusion': 'Schluss und Ergebnisse', 'recs': 'Empfehlungen', 'refs': 'Quellen', 'oral': 'Leitfaden für das Gespräch', 'oral_note': 'Fragen und Antworten zur Vorbereitung.', 'q': 'Frage', 'a': 'Musterantwort', 'student': 'Schüler/in', 'chapter_sources': 'Quellen dieses Teils', 'variables_title': 'Variablen', 'objectives_title': 'Ziele und Fragen', 'objectives_h': 'Ziele der Forschung', 'subq_h': 'Fragen und Verteilung', 'limits_h': 'Grenzen der Arbeit', 'notes_title': 'Notizen der Lehrkraft', 'accessed': 'Abgerufen am', 'disc_title': 'Erklärung zur KI-Nutzung (freiwillig)', 'disc_intro': 'Bitte ausfüllen, wenn die Schule es verlangt.', 'disc_pledge': 'Wir haben die Arbeit und die Quellen geprüft und sind dafür verantwortlich.', 'disc_sign': 'Unterschrift', 'curriculum_title': 'Bezug zum Lehrplan', 'outcomes_title': 'Lernziele', 'page_word': 'Seite', 'of_word': 'von', 'oral_file': 'Leitfaden für das Gespräch', 'oral_intro': 'Lies deine Rolle und die Musterantworten vor dem Gespräch.', 'roles_table': 'Rollen im Team', 'role_col': 'Bearbeitete Fragen', 'axes_done': 'Deine Fragen', 'contrib': 'Deine Arbeit', 'expected': 'Mögliche Fragen der Lehrkraft', 'src_cols': ['Nr.', 'Quelle und Herausgeber', 'Link', 'Verwendung'], 'disc_fields': ['Verwendetes Werkzeug', 'Zweck', 'Betroffene Teile', 'Wie wir geprüft haben'], 'cards': ['Fragen', 'Quellen', 'Wörter ca.', 'Mitglieder']},
+        'ords': ['1', '2', '3', '4', '5']}
+
+
 def _lang_pack(info):
     rtl, L = _base_lang_pack(info)
     if len(info.get("students") or []) == 1:  # بحث فردي: لا ذكر للفريق
         L = dict(L)
-        L["students"] = "إعداد الطالب" if rtl else "Prepared by"
-        L["cards"] = list(L["cards"][:3]) + ["باحث" if rtl else "researcher"]
+        L["students"] = "إعداد الطالب" if rtl else {"fr": "Réalisé par", "de": "Erstellt von"}.get(info["lang"], "Prepared by")
+        L["cards"] = list(L["cards"][:3]) + ["باحث" if rtl else {"fr": "élève", "de": "Person"}.get(info["lang"], "researcher")]
     return rtl, L
 
 
 def _base_lang_pack(info):
     rtl = info["lang"] == "ar"
-    return rtl, (L_AR if rtl else L_EN)
+    return rtl, (L_AR if rtl else {"fr": L_FR, "de": L_DE}.get(info["lang"], L_EN))
 
 
 def _clean(text) -> str:
@@ -174,6 +182,16 @@ def _academic_year() -> str:
 import textwrap
 
 CM_PT = 28.35  # نقطة لكل سنتيمتر
+
+
+_GREEK = {"alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "theta": "θ", "lambda": "λ",
+          "mu": "μ", "pi": "π", "omega": "ω", "Delta": "Δ"}
+
+
+def _pretty_eq(t: str) -> str:
+    t = re.sub(r"(?<![A-Za-z])(" + "|".join(_GREEK) + r")(?![A-Za-z])", lambda m: _GREEK[m[1]], str(t))
+    t = re.sub(r"sqrt\s*\(", "√(", t).replace("*", "×").replace("^2", "²").replace("^3", "³")
+    return re.sub(r"_([0-9])", lambda m: "₀₁₂₃₄₅₆₇₈₉"[int(m[1])], t)
 
 
 def _blocks(x) -> list:
@@ -753,7 +771,7 @@ def build_docx(info: dict, c: dict, path: str, scale: float = 1.0):
             elif t == "eq":
                 ep = doc.add_paragraph()
                 _fmt_par(ep, False, "center", 4, 4, 1.2, shade=LIGHT)
-                _fmt_run(ep.add_run(_clean(blk["text"])), "Times New Roman", body, False, False, None, False)
+                _fmt_run(ep.add_run(_clean(_pretty_eq(blk["text"]))), "Times New Roman", body, False, False, None, False)
             elif t == "callout":
                 callout(blk.get("title"), blk["text"])
             elif t == "flow":
@@ -924,7 +942,7 @@ table.tasks tr:nth-child(even) td { background: #E8EEF5; }
 .tasks-page h1 { text-align: center; font-size: 1.9em; margin: 0 0 .9em; }
 .tasks-page table.tasks { font-size: 1.1em; line-height: 1.7; table-layout: fixed; }
 .tasks-page table.tasks th { padding: 8pt; font-size: 1.05em; }
-.tasks-page table.tasks td { padding: 10pt 12pt; height: 27mm; vertical-align: middle; }
+.tasks-page table.tasks td { padding: 10pt 12pt; height: 34mm; vertical-align: middle; }
 .tasks-page p.foot { text-align: center; text-indent: 0; margin: .9em 0 0; }
 p.eq { text-align: center; text-indent: 0; direction: ltr; unicode-bidi: isolate; margin: .5em 0;
        font-family: 'DejaVu Serif', 'Noto Serif', serif; font-size: .95em; background: #F3F6FA; padding: 3pt 0; }
@@ -949,8 +967,8 @@ table.cards td span { color: #1F3A5F; font-size: .8em; }
 .chap { break-inside: avoid; margin-bottom: .2em; }
 .chap h2 { margin-bottom: .1em; }
 p.srcs { text-indent: 0; font-size: .82em; color: #555; margin: 0 0 .4em; }
-.sec { break-before: page; }
-.axbody { break-before: page; }
+.sec { margin-top: .9em; }
+.axbody { margin-top: .9em; }
 .chtitle { break-before: page; display: flex; flex-direction: column; justify-content: center; align-items: center;
            height: 228mm; text-align: center; }
 .chtitle p.num { font-size: 26pt; color: #B08D3C; font-weight: bold; margin: 0; text-indent: 0; }
@@ -1001,7 +1019,7 @@ def _blocks_html(blocks, rtl: bool, prefix: str = "", heads=None) -> str:
             rows = "".join("<tr>" + "".join(f"<td>{_h(x)}</td>" for x in r) + "</tr>" for r in b["rows"])
             out.append(f"{cap}<table class='dt'><tr>{head}</tr>{rows}</table>")
         elif t == "eq":
-            out.append(f"<p class='eq' dir='ltr'>{_h(b['text'])}</p>")
+            out.append(f"<p class='eq' dir='ltr'>{_h(_pretty_eq(b['text']))}</p>")
         elif t == "callout":
             ttl = f"<p class='ct'>{_h(b['title'])}</p>" if b.get("title") else ""
             out.append(f"<div class='callout'>{ttl}<p>{_h(b['text'])}</p></div>")

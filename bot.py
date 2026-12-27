@@ -61,6 +61,11 @@ ORD = ["الأول", "الثاني", "الثالث", "الرابع", "الخام
 AR_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
 
 TEAM_NAMES = {
+    "chem": ["فريق الذرات المتعاونة", "فريق الرابطة", "فريق المحفز"],
+    "acc": ["فريق الميزان", "فريق القيد المزدوج", "فريق المحاسبين الواعدين"],
+    "bus": ["فريق رواد الأعمال", "فريق قادة الغد", "فريق القيمة"],
+    "fr": ["Les Explorateurs", "Les Étoiles", "L'Équipe Lumière"],
+    "de": ["Die Entdecker", "Die Sterne", "Team Zukunft"],
     "ar": ["فريق رواد المعرفة", "فريق نبراس العلم", "فريق مشكاة", "فريق بُناة المستقبل",
            "فريق الباحثون الواعدون", "فريق أولو الألباب"],
     "en": ["The Inquirers", "Pioneers of Knowledge", "The Insight Team",
@@ -346,6 +351,11 @@ def clean_text(update: Update, minlen=2, maxlen=80):
     return t if minlen <= len(t) <= maxlen else None
 
 
+def school_name(t: str) -> str:
+    """الغلاف يضيف كلمة «مدرسة» بنفسه."""
+    return re.sub(r"^(?:ال)?مدرس[ةه]\s+", "", t) or t
+
+
 def pick_topic(subject: str, idx: int, extra: dict) -> dict:
     """الموضوع الفعلي: رسمي أو من المعلم، ومقصور على سؤال واحد في وضع السؤال الفردي."""
     t = extra["custom"] if idx < 0 else SUBJECTS[subject]["topics"][idx]
@@ -353,7 +363,8 @@ def pick_topic(subject: str, idx: int, extra: dict) -> dict:
     if k is None:
         return t
     notes = t.get("notes")
-    return {**t, "question": t["axes"][k], "axes": [t["axes"][k]],
+    ar = t.get("axes_ar")
+    return {**t, "question": t["axes"][k], "axes": [t["axes"][k]], "axes_ar": [ar[k]] if ar else None,
             "notes": [notes[k]] if notes else None}
 
 
@@ -420,6 +431,9 @@ def subject_kb(editing: bool = False):
         [Btn("💻 البرمجة والذكاء الاصطناعي", callback_data="sub:ai")],
         [Btn("🔢 الرياضيات", callback_data="sub:math")],
         [Btn("⚛️ الفيزياء", callback_data="sub:phys")],
+        [Btn("🧪 الكيمياء", callback_data="sub:chem")],
+        [Btn("📒 المحاسبة", callback_data="sub:acc"), Btn("💼 إدارة الأعمال", callback_data="sub:bus")],
+        [Btn("🇫🇷 الفرنسية", callback_data="sub:fr"), Btn("🇩🇪 الألمانية", callback_data="sub:de")],
     ]
     if editing:
         rows.append([Btn("🔙 رجوع للمراجعة", callback_data="rv:back")])
@@ -449,10 +463,11 @@ async def on_subject(update: Update, context: ContextTypes.DEFAULT_TYPE):
     editing = bool(context.user_data.get("editing_topic"))
     context.user_data["pending_subject" if editing else "subject"] = key
     subj = SUBJECTS[key]
-    lines = [f"{i + 1}. {e(t['title'])}" for i, t in enumerate(subj["topics"])]
+    lines = [f"{i + 1}. {e(t['title'])}" + (f"\n     ({e(t['title_ar'])})" if t.get("title_ar") else "")
+             for i, t in enumerate(subj["topics"])]
     text = f"📌 <b>{e(subj['name'])}</b>\nاختر رقم الموضوع:\n\n" + "\n".join(lines)
     nums = [Btn(str(i + 1), callback_data=f"top:{i}") for i in range(len(subj["topics"]))]
-    rows = [nums[:5], nums[5:], [Btn("✍️ بحث اختاره المعلم", callback_data="top:custom")],
+    rows = [nums[i:i + 5] for i in range(0, len(nums), 5)] + [[Btn("✍️ بحث اختاره المعلم", callback_data="top:custom")],
             [Btn("🔙 رجوع", callback_data="back:sub")]]
     if editing:
         rows.append([Btn("↩️ إلغاء التعديل والرجوع للمراجعة", callback_data="rv:back")])
@@ -515,7 +530,9 @@ async def got_caxes(update, context):
 
 async def ask_mode(update, context):
     t = ud_topic(context.user_data)
-    axes = "\n".join(f"{i + 1}. {e(a)}" for i, a in enumerate(t["axes"]))
+    ar = t.get("axes_ar")
+    axes = "\n".join(f"{i + 1}. {e(a)}" + (f"\n     ({e(ar[i])})" if ar else "")
+                     for i, a in enumerate(t["axes"]))
     rows = [[Btn("👤 بحث كامل لوحدي", callback_data="mode:solo")],
             [Btn("🎯 سؤالي الفردي فقط", callback_data="mode:single")]]
     if len(t["axes"]) >= 2:
@@ -534,7 +551,9 @@ async def mode_cb(update, context):
     kind, val = q.data.split(":")
     axes = ud_topic({**ud, "extra": {k: v for k, v in ud["extra"].items() if k != "only"}})["axes"]
     if val == "single":
-        rows = [[Btn(f"{i + 1}. {a[:45]}", callback_data=f"one:{i}")] for i, a in enumerate(axes)]
+        full = ud_topic({**ud, "extra": {k: v for k, v in ud["extra"].items() if k != "only"}})
+        rows = [[Btn(f"{i + 1}. {a[:45]}", callback_data=f"one:{i}")]
+                for i, a in enumerate(full.get("axes_ar") or axes)]
         await say(update, context, "🎯 اختر سؤالك:", Markup(rows))
         return MODE
     old = ud.get("mode")
@@ -593,7 +612,7 @@ async def got_school(update, context):
     if not t:
         await say(update, context, "من فضلك اكتب اسم المدرسة بشكل صحيح.")
         return SCHOOL
-    context.user_data["school"] = t
+    context.user_data["school"] = school_name(t)
     await say(update, context, "👨‍🏫 اكتب اسم <b>معلم المادة المشرف</b>:")
     return TEACHER
 
@@ -851,7 +870,7 @@ async def got_field(update, context):
     if field not in EDIT_FIELDS or not t:
         await say(update, context, "من فضلك اكتب قيمة صحيحة.", BACK_KB)
         return EDIT_FIELD
-    ud[EDIT_FIELDS[field][1]] = t
+    ud[EDIT_FIELDS[field][1]] = school_name(t) if field == "school" else t
     ud.pop("edit_field", None)
     return await show_review(update, context)
 

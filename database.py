@@ -76,6 +76,7 @@ def _decode(row):
         return None
     for key in ("students", "assignments"):
         row[key] = json.loads(row[key]) if row.get(key) else []
+    row["extra"] = json.loads(row["extra"]) if row.get("extra") else {}
     return row
 
 
@@ -89,6 +90,8 @@ def init_db():
             conn.execute("ALTER TABLE orders ADD COLUMN pages INTEGER DEFAULT 25")
         if "free" not in cols:
             conn.execute("ALTER TABLE orders ADD COLUMN free INTEGER DEFAULT 0")
+        if "extra" not in cols:  # موضوع المعلم / السؤال الفردي
+            conn.execute("ALTER TABLE orders ADD COLUMN extra TEXT")
         ucols = [r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
         if "credits_used" not in ucols:
             conn.execute("ALTER TABLE users ADD COLUMN credits_used INTEGER DEFAULT 0")
@@ -135,6 +138,8 @@ def create_order(d: dict) -> str:
             "pending", now, now, d.get("free", 0), d.get("pages", 25),
         ),
     )
+    _exec("UPDATE orders SET extra=? WHERE code=?",
+          (json.dumps(d.get("extra") or {}, ensure_ascii=False), code))
     return code
 
 

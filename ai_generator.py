@@ -37,6 +37,15 @@ SOURCES_GROUNDING = os.getenv("SOURCES_GROUNDING", "1") != "0"   # البحث ا
 
 
 def _targets(info: dict) -> dict:
+    n = len(info["axes"])
+    if n == 1:  # سؤال فردي
+        return dict(lo=1100, hi=1300, minimum=900, min_total=2000)
+    t = _base_targets(info)
+    k = 5 / n
+    return {key: (v if key == "min_total" else min(1600, int(v * k))) for key, v in t.items()}
+
+
+def _base_targets(info: dict) -> dict:
     if int(info.get("pages") or 25) <= 16:
         return dict(lo=500, hi=600, minimum=450, min_total=3300)
     return dict(lo=850, hi=1000, minimum=780, min_total=5200)
@@ -226,8 +235,29 @@ async def _call_json(prompt: str, tag: str, max_tokens: int = 8000):
 # ----------------------------------------------------------------------
 # المصادر
 # ----------------------------------------------------------------------
+_LANG_NAMES = {"fr": "French", "de": "German"}
+
+
+def _in_language(info: dict, prompt: str) -> str:
+    name = _LANG_NAMES.get(info["lang"])
+    if not name:
+        return prompt
+    return (prompt.replace("English teacher", f"{name} teacher")
+            + f"\n\nIMPORTANT: this is a {name} second-foreign-language project. Write EVERY text value (headings, "
+              f"titles, paragraphs, table cells, questions and answers) in correct, simple {name} (about CEFR A2) "
+              "suited to Egyptian secondary students. No English or Arabic. Keep the JSON keys unchanged.")
+
+
 def _base_sources(info: dict) -> list:
-    if info["lang"] == "en":
+    if info["lang"] in ("fr", "de"):
+        fr = info["lang"] == "fr"
+        return [{"n": 1, "name": "Manuel scolaire de français, 2e année secondaire" if fr
+                 else "Deutsch-Schulbuch, 2. Sekundarstufe (Ägypten)",
+                 "org": "Ministère égyptien de l'Éducation" if fr else "Ägyptisches Bildungsministerium",
+                 "url": "", "use": "Référence principale." if fr else "Hauptquelle."},
+                {"n": 2, "name": "Egyptian Knowledge Bank (EKB)", "org": "EKB", "url": "https://www.ekb.eg",
+                 "use": "Vérification des informations." if fr else "Überprüfung der Informationen."}]
+    if info["lang"] != "ar":
         return [
             {"n": 1, "name": f"{info['subject_name']} school textbook, Second Year Secondary (Egyptian Baccalaureate)",
              "org": "Ministry of Education and Technical Education", "url": "",
@@ -258,15 +288,19 @@ def _curr_text(info: dict) -> str:
     cur, out = info.get("curriculum", ""), info.get("outcomes", "")
     if not cur and not out:
         return ""
-    if info["lang"] == "en":
+    if info["lang"] != "ar":
         return f"\nRelated curriculum topics: {cur}\nLearning outcomes: {out}\nUse the textbook's terminology.\n"
     return (f"\nموضوعات المنهج المرتبطة في الكتاب المدرسي: {cur}"
             f"\nنواتج التعلم المستهدفة: {out}\nاستخدم مصطلحات الكتاب المدرسي.\n")
 
 
-def _sources_prompt(info: dict) -> str:
+def _sources_prompt(info, *args, **kw):
+    return _in_language(info, _sources_prompt_base(info, *args, **kw))
+
+
+def _sources_prompt_base(info: dict) -> str:
     base = _sources_text(_base_sources(info))
-    if info["lang"] == "en":
+    if info["lang"] != "ar":
         return f"""You are an expert Egyptian teacher helping a school research team choose reliable sources.
 
 Topic: {info['topic_title']}
@@ -336,18 +370,31 @@ _BLOCKS_SPEC_EN = """Return valid JSON only: {"blocks": [ ... ]} where each item
 def _extra_ctx(info: dict, i) -> str:
     """تفاصيل المشروع التي يجب الالتزام بها (متغيرات الرياضيات، وطريقة تجارب الفيزياء)."""
     out = ""
+    if len(info["axes"]) != 5:
+        out += (f"\nعدد محاور هذا البحث {len(info['axes'])} فقط، لا خمسة؛ لا تضف محاور أخرى.\n"
+                if info["lang"] == "ar" else
+                f"\nThis research has {len(info['axes'])} research question(s), not five; add no others.\n")
+    if len(info.get("students") or []) == 1:
+        out += ("\nالباحث طالب واحد وليس فريقاً: استخدم «الباحث» ولا تذكر «الفريق».\n"
+                if info["lang"] == "ar" else "\nThe researcher is one student: never mention a team.\n")
     notes = info.get("axis_notes")
     if i is not None and notes and i < len(notes) and notes[i]:
         out += (f"\nتفاصيل هذا المحور من وثيقة المشروع (التزم بها في الشرح): {notes[i]}\n"
-                if info["lang"] != "en" else f"\nProject details for this section (follow them): {notes[i]}\n")
+                if info["lang"] == "ar" else f"\nProject details for this section (follow them): {notes[i]}\n")
     if info.get("variables"):
         out += (f"\nمتغيرات المشروع (التزم بها): {info['variables']}\n"
-                if info["lang"] != "en" else f"\nProject variables (follow them): {info['variables']}\n")
+                if info["lang"] == "ar" else f"\nProject variables (follow them): {info['variables']}\n")
     return out
 
 
 def _applied_kinds(info: dict) -> str:
     name = info["subject_name"]
+    if name == "الكيمياء":
+        return ("تصميم تجربة آمنة أو حسابات كيميائية محلولة خطوة بخطوة، مع جدول بقيم افتراضية موضحة")
+    if name == "المحاسبة":
+        return ("مثال عملي لمنشأة افتراضية بقيود وجداول وحسابات متوازنة وصحيحة")
+    if name == "إدارة الأعمال":
+        return ("دراسة حالة لمشروع محلي مع أداة جمع بيانات (استبيان أو مقابلة) وجدول تحليل")
     if name == "الرياضيات":
         return ("نموذج رياضي كامل بخطواته الحسابية وبيانات افتراضية موضحة في جدول، مع بيان كيف يستبدلها الفريق "
                 "ببياناته الفعلية")
@@ -361,16 +408,20 @@ def _axes_list(info: dict) -> str:
     return "\n".join(f"{i + 1}) {a}" for i, a in enumerate(info["axes"]))
 
 
-def _axis_prompt(info: dict, i: int, sources: list, lo: int, hi: int, minimum: int, extra: str) -> str:
+def _axis_prompt(info, *args, **kw):
+    return _in_language(info, _axis_prompt_base(info, *args, **kw))
+
+
+def _axis_prompt_base(info: dict, i: int, sources: list, lo: int, hi: int, minimum: int, extra: str) -> str:
     axes = _axes_list(info)
     src = _sources_text(sources)
     curr = _curr_text(info) + _extra_ctx(info, i)
-    if info["lang"] == "en":
+    if info["lang"] != "ar":
         return f"""You are an expert Egyptian English teacher and academic writer. Write ONE section of a formal school research project in clear, correct academic English for a second-year secondary student (Egyptian Baccalaureate).
 
 Topic: {info['topic_title']}
 Driving question: {info['question']}
-All five research questions (for context; avoid repeating what the others cover):
+All research questions (for context; avoid repeating what the others cover):
 {axes}
 {curr}
 Write now the section for research question {i + 1}: {info['axes'][i]}
@@ -399,7 +450,7 @@ Structure rules:
 
 الموضوع: {info['topic_title']}
 السؤال الرئيسي: {info['question']}
-محاور البحث الخمسة (للسياق فقط، تجنب تكرار ما ستغطيه المحاور الأخرى):
+محاور البحث (للسياق فقط، تجنب تكرار ما ستغطيه المحاور الأخرى):
 {axes}
 {curr}
 المطلوب كتابته الآن هو المحور رقم {i + 1}: {info['axes'][i]}
@@ -424,16 +475,20 @@ def _axes_text(info: dict, axes: list) -> str:
             parts.append(b.get("text", "") or " ".join(b.get("items", [])) or b.get("title", ""))
         return "\n".join(p for p in parts if p)
 
-    return "\n\n".join(f"[{i + 1}] {info['axes'][i]}\n{flat(axes[i])}" for i in range(5))
+    return "\n\n".join(f"[{i + 1}] {info['axes'][i]}\n{flat(axes[i])}" for i in range(len(info["axes"])))
 
 
-def _frame_prompt(info: dict, axes: list, sources: list) -> str:
+def _frame_prompt(info, *args, **kw):
+    return _in_language(info, _frame_prompt_base(info, *args, **kw))
+
+
+def _frame_prompt_base(info: dict, axes: list, sources: list) -> str:
     body = _axes_text(info, axes)
     src = _sources_text(sources)
     curr = _curr_text(info) + _extra_ctx(info, None)
     applied_kinds = _applied_kinds(info)
-    if info["lang"] == "en":
-        return f"""You are an expert Egyptian English teacher and academic writer. The five main sections of a school research project are written (below). Write the remaining parts, consistent with them.
+    if info["lang"] != "ar":
+        return f"""You are an expert Egyptian English teacher and academic writer. The main sections of a school research project are written (below). Write the remaining parts, consistent with them.
 
 Topic: {info['topic_title']}
 Driving question: {info['question']}
@@ -454,7 +509,7 @@ Write (each part as a blocks list; allowed block types: h, p, ul, table, callout
 Do not invent dates, names, statistics or quotations. Plain text only.
 
 Return valid JSON only: {{"intro": {{"blocks": [...]}}, "applied": {{"title": "...", "blocks": [...]}}, "conclusion": {{"blocks": [...]}}, "recommendations": ["..."], "objectives": ["..."], "limitations": ["..."]}}"""
-    return f"""أنت معلم وباحث أكاديمي مصري خبير في مادة «{info['subject_name']}» للصف الثاني الثانوي. المحاور الخمسة لبحث مدرسي رسمي مكتوبة بالفعل (أدناه). اكتب بقية أجزاء البحث بما ينسجم معها.
+    return f"""أنت معلم وباحث أكاديمي مصري خبير في مادة «{info['subject_name']}» للصف الثاني الثانوي. محاور بحث مدرسي رسمي مكتوبة بالفعل (أدناه). اكتب بقية أجزاء البحث بما ينسجم معها.
 
 الموضوع: {info['topic_title']}
 السؤال الرئيسي: {info['question']}
@@ -477,7 +532,11 @@ Return valid JSON only: {{"intro": {{"blocks": [...]}}, "applied": {{"title": ".
 أخرج JSON صالحاً فقط: {{"intro": {{"blocks": [...]}}, "applied": {{"title": "...", "blocks": [...]}}, "conclusion": {{"blocks": [...]}}, "recommendations": ["..."], "objectives": ["..."], "limitations": ["..."]}}"""
 
 
-def _oral_prompt(info: dict, axes: list) -> str:
+def _oral_prompt(info, *args, **kw):
+    return _in_language(info, _oral_prompt_base(info, *args, **kw))
+
+
+def _oral_prompt_base(info: dict, axes: list) -> str:
     n = len(info["students"])
     body = _axes_text(info, axes)
     assign = "\n".join(
@@ -486,7 +545,7 @@ def _oral_prompt(info: dict, axes: list) -> str:
         )
         for k, name in enumerate(info["students"])
     )
-    if info["lang"] == "en":
+    if info["lang"] != "ar":
         assign = "\n".join(
             f"{k + 1}) {name}: " + ", ".join(
                 f"question {j + 1}" for j, s in enumerate(info["assignments"]) if s == k
@@ -535,7 +594,7 @@ async def _gen_axis(info: dict, i: int, sources: list, lo=550, hi=650, minimum=5
             best, best_words = blocks, words
         if words >= minimum:
             break
-        if info["lang"] == "en":
+        if info["lang"] != "ar":
             note = (extra + f"\nNote: the previous attempt had only {words} words, which is too short; "
                     f"write a longer, deeper text of {lo} to {hi} words.\n")
         else:
@@ -546,8 +605,26 @@ async def _gen_axis(info: dict, i: int, sources: list, lo=550, hi=650, minimum=5
     return best
 
 
-def _normalize_oral(raw: dict, info: dict) -> list:
-    items = raw.get("oral") or []
+def _as_frame(raw) -> dict:
+    """الموديل قد يرد بقائمة بدل كائن: نحولها إلى كائن."""
+    if isinstance(raw, list):
+        merged = {}
+        for x in raw:
+            if isinstance(x, dict):
+                merged.update(x)
+        return merged
+    return raw if isinstance(raw, dict) else {}
+
+
+def _normalize_oral(raw, info: dict) -> list:
+    if isinstance(raw, list):
+        if len(raw) == 1 and isinstance(raw[0], dict) and "oral" in raw[0]:
+            raw = raw[0]
+        else:
+            raw = {"oral": raw}
+    items = (raw.get("oral") if isinstance(raw, dict) else None) or []
+    if not isinstance(items, list):
+        items = [items]
     oral = []
     for i, name in enumerate(info["students"]):
         item = items[i] if i < len(items) and isinstance(items[i], dict) else {}
@@ -573,7 +650,7 @@ async def _rebalance(info: dict, r: dict, sources: list):
         if tg["min_total"] <= total <= MAX_TOTAL:
             return
         if total < tg["min_total"]:
-            i = min(range(5), key=lambda k: _wc(r["axes"][k]))
+            i = min(range(len(info["axes"])), key=lambda k: _wc(r["axes"][k]))
             new = await _gen_axis(info, i, sources, lo=tg["lo"] + 170, hi=tg["hi"] + 170,
                                   minimum=tg["minimum"] + 160,
                                   extra="هذا المحور يجب أن يكون أطول وأكثر تفصيلاً من المعتاد.\n"
@@ -582,7 +659,7 @@ async def _rebalance(info: dict, r: dict, sources: list):
             if _wc(new) > _wc(r["axes"][i]):
                 r["axes"][i] = new
         else:
-            i = max(range(5), key=lambda k: _wc(r["axes"][k]))
+            i = max(range(len(info["axes"])), key=lambda k: _wc(r["axes"][k]))
             new = await _gen_axis(info, i, sources, lo=tg["lo"] - 130, hi=tg["hi"] - 150,
                                   minimum=tg["minimum"] - 140)
             if _wc(new) < _wc(r["axes"][i]):
@@ -629,7 +706,7 @@ async def _check_url(client, url: str):
 
 def _grounded_prompt(info: dict) -> str:
     subs = "\n".join(f"- {a}" for a in info["axes"])
-    if info["lang"] == "en":
+    if info["lang"] != "ar":
         return (f"Search the web for reliable sources (official bodies, international organisations, universities, "
                 f"well-known institutions) that help research this topic: {info['topic_title']}.\n"
                 f"Driving question: {info['question']}\nSub-questions:\n{subs}\n"
@@ -681,7 +758,7 @@ async def _real_sources(info: dict) -> list:
 
 async def _describe_sources(info: dict, good: list) -> list:
     listing = "\n".join(f"{i + 1}) {g['title']} — {g['url']}" for i, g in enumerate(good))
-    if info["lang"] == "en":
+    if info["lang"] != "ar":
         prompt = (f"These are real web pages found for the topic \"{info['topic_title']}\":\n{listing}\n\n"
                   "For each page, in the same order, give the publishing organisation as it appears from the domain or "
                   "title (do not guess; if unsure write the domain name) and one short sentence on how the page helps the "
@@ -768,14 +845,22 @@ async def generate_research(info: dict) -> dict:
             _save_cache(code, cache)
         return cache[key]
 
-    axes = list(await asyncio.gather(*[axis_task(i) for i in range(5)]))
+    axes = list(await asyncio.gather(*[axis_task(i) for i in range(len(info["axes"]))]))
 
     # 2) باقي الأجزاء + دليل المناقشة بالتوازي
     frame_raw, oral_raw = await asyncio.gather(
         cached("frameb", _frame_prompt(info, axes, sources), 9000),
         cached("oral", _oral_prompt(info, axes), 8000),
     )
+    frame_raw = _as_frame(frame_raw)
     applied = frame_raw.get("applied") or {}
+    if isinstance(applied, list):  # قائمة كتل مباشرة، أو كائن داخل قائمة
+        if len(applied) == 1 and isinstance(applied[0], dict) and "blocks" in applied[0]:
+            applied = applied[0]
+        else:
+            applied = {"blocks": applied}
+    elif not isinstance(applied, dict):
+        applied = {"blocks": applied}
     result = {
         "intro": _norm_blocks(frame_raw.get("intro")),
         "axes": axes,
@@ -791,6 +876,11 @@ async def generate_research(info: dict) -> dict:
         cache.pop("frameb", None)
         _save_cache(code, cache)
         raise RuntimeError("أجزاء ناقصة في الرد (مقدمة/خاتمة/تطبيقي)")
+
+    if not any(o["qa"] for o in result["oral"]):
+        cache.pop("oral", None)  # لا نحتفظ برد تالف في الكاش
+        _save_cache(code, cache)
+        raise RuntimeError("دليل المناقشة ناقص في الرد")
 
     # 3) ضبط الطول الكلي 3000-5000 كلمة (لو فشل الضبط لا نفقد البحث)
     try:

@@ -514,6 +514,12 @@ SUBJECTS["phys"] = {"name": "الفيزياء", "lang": "ar", "topics": PHYS_TOP
 CURRICULUM["math"] = MATH_CURRICULUM
 CURRICULUM["phys"] = PHYS_CURRICULUM
 
+from topics_more import MORE  # noqa: E402
+
+for _k, (_name, _lang, (_topics, _curr)) in MORE.items():
+    SUBJECTS[_k] = {"name": _name, "lang": _lang, "topics": _topics}
+    CURRICULUM[_k] = _curr
+
 
 def get_curriculum(subject: str, idx: int) -> dict:
     items = CURRICULUM.get(subject) or []

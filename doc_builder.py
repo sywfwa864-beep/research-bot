@@ -954,7 +954,8 @@ table.dt { width: 100%; border-collapse: collapse; margin: .2em 0 .7em; font-siz
 table.dt th { background: #1F3A5F; color: #fff; padding: 4pt 6pt; border: .6pt solid #1F3A5F; text-align: center; }
 table.dt td { border: .6pt solid #8a93a0; padding: 4pt 6pt; vertical-align: middle; text-align: start; }
 table.dt tr:nth-child(even) td { background: #E8EEF5; }
-div.callout { background: #FBF6E9; border: .8pt solid #B08D3C; border-radius: 4pt; padding: 5pt 9pt; margin: .5em 0 .8em; break-inside: auto; }
+div.callout { background: #FBF6E9; border: .8pt solid #B08D3C; border-radius: 4pt; padding: 5pt 9pt; margin: .5em 0 .8em; break-inside: avoid; }
+.axl { font-weight: bold; color: #1F3A5F; }
 div.callout p.ct { color: #B08D3C; font-weight: bold; margin: 0 0 .15em; text-indent: 0; }
 div.callout p { text-indent: 0; margin: 0; }
 table.flow { width: 100%; border-collapse: separate; border-spacing: 0; margin: .2em 0 .7em; break-inside: auto; }
@@ -1151,7 +1152,7 @@ def build_pdf(info: dict, c: dict, path: str) -> dict:
 
     objs = c.get("objectives") or []
     subq = "".join(
-        f"<li><b>{_h(_axis_label(L, i))}:</b> {_h(a)} — <i>{_h(students[asg[i]])}</i></li>"
+        f"<li><div class='axl'>{_h(_axis_label(L, i))}</div>{_h(a)} — <i>{_h(students[asg[i]])}</i></li>"
         for i, a in enumerate(info["axes"])
     )
     vars_html = (f"<div class='callout'><p class='ct'>{_h(L['variables_title'])}</p>"

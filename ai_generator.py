@@ -479,7 +479,14 @@ def _axes_text(info: dict, axes: list) -> str:
 
 
 def _frame_prompt(info, *args, **kw):
-    return _in_language(info, _frame_prompt_base(info, *args, **kw))
+    prompt = _frame_prompt_base(info, *args, **kw)
+    if len(info.get("students") or []) == 1:
+        prompt += ("\n\nمهم جداً ويُقدَّم على أي تعليمة سابقة: الباحث طالب واحد. اكتب «الباحث» "
+                   "ولا تستخدم كلمة «الفريق» إطلاقاً."
+                   if info["lang"] == "ar" else
+                   "\n\nIMPORTANT, overrides anything above: there is one student researcher. "
+                   "Write \"the researcher\" and never mention a team.")
+    return _in_language(info, prompt)
 
 
 def _frame_prompt_base(info: dict, axes: list, sources: list) -> str:

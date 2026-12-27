@@ -486,6 +486,9 @@ def _frame_prompt(info, *args, **kw):
                    if info["lang"] == "ar" else
                    "\n\nIMPORTANT, overrides anything above: there is one student researcher. "
                    "Write \"the researcher\" and never mention a team.")
+    if "التاريخ" in info.get("subject_name", ""):
+        prompt += ("\n\nقاعدة مُقدَّمة على ما سبق: لا تضع أي نسب مئوية أو درجات لإسهام الشخصيات، "
+                   "ولا تدّعِ إجراء دراسة أو استبيان. قارن الأدوار وصفياً.")
     return _in_language(info, prompt)
 
 
@@ -751,7 +754,7 @@ async def _real_sources(info: dict) -> list:
     if not chunks:
         return []
     async with httpx.AsyncClient(timeout=8) as client:
-        checked = await asyncio.gather(*[_check_url(client, c["uri"]) for c in chunks[:14]])
+        checked = await asyncio.gather(*[_check_url(client, c["uri"]) for c in chunks[:24]])
     good, per_host = [], {}
     for ch, r in zip(chunks, checked):
         if not r or per_host.get(r["host"], 0) >= 2:
@@ -760,7 +763,7 @@ async def _real_sources(info: dict) -> list:
         good.append({"url": r["url"], "host": r["host"], "score": _host_score(r["host"]),
                      "title": (r["title"] or ch["title"] or r["host"])[:150]})
     good.sort(key=lambda g: -g["score"])
-    return good[:6]
+    return good[:8]
 
 
 async def _describe_sources(info: dict, good: list) -> list:
@@ -811,8 +814,13 @@ async def _build_sources(info: dict, cache: dict, code: str) -> list:
                     extra = await _describe_sources(info, good)
             except Exception as exc:  # noqa: BLE001
                 log.warning("%s: تعذر البحث الحي عن المصادر، نستخدم الكتالوج: %s", code, exc)
-        if len(extra) < 3:
-            extra = await _catalog_sources(info)
+        if len(extra) < 6:   # نكمل من الكتالوج الرسمي دون تكرار
+            have = {e.get("url", "").split("//")[-1].split("/")[0].replace("www.", "") for e in extra}
+            for e in await _catalog_sources(info):
+                host = e.get("url", "").split("//")[-1].split("/")[0].replace("www.", "")
+                if host not in have and len(extra) < 8:
+                    extra.append(e)
+                    have.add(host)
         cache["sources_real"] = extra
         _save_cache(code, cache)
     out = [dict(b, accessed=today if b.get("url") else "") for b in base]

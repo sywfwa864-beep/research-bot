@@ -796,7 +796,7 @@ def build_docx(info: dict, c: dict, path: str, scale: float = 1.0):
             el.text = instr
         r._r.append(el)
 
-    H1(L["toc"], page_break=False, outline=None)
+    H1(L["toc"], page_break=True, outline=None)
     for k, text in enumerate(toc_entries):
         tp = doc.add_paragraph()
         _fmt_par(tp, rtl, None, 0, 4, 1.3)
@@ -812,7 +812,7 @@ def build_docx(info: dict, c: dict, path: str, scale: float = 1.0):
     doc.settings.element.append(upd)
 
     # ================= المقدمة =================
-    H1(L["intro"], page_break=False)
+    H1(L["intro"], page_break=True)
     cards([(str(len(info["axes"])), L["cards"][0]), (str(len(sources)), L["cards"][1]),
            (f"{wc:,}", L["cards"][2]), (str(len(students)), L["cards"][3])])
     render_blocks(c["intro"])
@@ -822,7 +822,7 @@ def build_docx(info: dict, c: dict, path: str, scale: float = 1.0):
         callout(L["outcomes_title"], info["outcomes"])
 
     # ================= الأهداف والأسئلة =================
-    H1(L["objectives_title"], page_break=False)
+    H1(L["objectives_title"], page_break=True)
     callout(L["driving"], info["question"])
     if info.get("variables"):
         callout(L["variables_title"], info["variables"])
@@ -850,17 +850,17 @@ def build_docx(info: dict, c: dict, path: str, scale: float = 1.0):
             P(label, size=body, bold=True, color=NAVY, after=6, border=GOLD, keep_next=True)
         else:
             P(label, size=body + 2, bold=True, color=NAVY, after=4, border=GOLD,
-              outline=0, keep_next=True)
+              outline=0, keep_next=True, page_break=True)
             PL(L["owner"], students[asg[i]], size=body - 1, after=3)
             if used:
                 PL(L["chapter_sources"], " ".join(f"[{n}]" for n in used), size=body - 2, after=3)
         render_blocks(c["axes"][i])
 
     # ================= التطبيقي والخاتمة والمراجع =================
-    H1(applied_title, page_break=False)
+    H1(applied_title, page_break=True)
     render_blocks((c.get("applied") or {}).get("blocks") or (c.get("applied") or {}).get("paragraphs"))
 
-    H1(L["conclusion"], page_break=False)
+    H1(L["conclusion"], page_break=True)
     render_blocks(c["conclusion"])
     if c.get("limitations"):
         P(L["limits_h"], size=body + 1, bold=True, color=NAVY, before=8, after=3, keep_next=True, outline=1)
@@ -870,7 +870,7 @@ def build_docx(info: dict, c: dict, path: str, scale: float = 1.0):
     for i, r in enumerate(c["recommendations"], 1):
         P(f"{i}. {r}", align="both", after=3, line=1.3)
 
-    H1(L["refs"], page_break=False)
+    H1(L["refs"], page_break=True)
     make_table(
         L["src_cols"],
         [[str(x["n"]), _clean(x["name"]) + (" — " + _clean(x["org"]) if x.get("org") else ""),
@@ -984,6 +984,15 @@ p.srcs { text-indent: 0; font-size: .82em; color: #555; margin: 0 0 .4em; }
 .toc li { margin: .18em 0; font-weight: normal; }
 .toc li.l1 { font-weight: bold; margin-top: .45em; }
 .toc li.l2 { font-size: 11pt; }
+.tasks-page, .toc, .sec, .axbody { break-before: page; }
+.tasks-page, .toc { break-inside: avoid; }
+.tasks-page h1 { margin-bottom: .5em; }
+.tasks-page table.tasks { break-inside: avoid; font-size: 1em; line-height: 1.5; }
+.tasks-page table.tasks td { padding: 6pt 8pt; height: 22mm; }
+table.dt:not(.refs-t), table.flow { break-inside: avoid; }
+tr { break-inside: avoid; }
+.toc { font-size: 11pt; line-height: 1.45; }
+.toc li.l2 { font-size: 10pt; margin: .08em 0; }
 .rtl .toc li.l2 { margin-right: 1.6em; }
 .ltr .toc li.l2 { margin-left: 1.6em; }
 """
@@ -1070,6 +1079,28 @@ def _team_inline(info, L):
     if not info["team_name"]:
         return ""
     return f"<b>{_h(L['team'])}:</b> {_h(info['team_name'])} &nbsp;|&nbsp; "
+
+
+def _fit_pages(render, target: int):
+    """أكبر خط مقروء لا يتجاوز العدد المطلوب، ثم صفحات ملاحظات لإكمال العدد بالظبط."""
+    for relax in (False, True):
+        lo, hi = 0.15, 1.0
+        d = render(lo, 0, relax)
+        if len(d.pages) <= target:
+            break
+    z = lo
+    if len(d.pages) <= target:
+        for _ in range(9):
+            mid = (z + hi) / 2
+            t = render(mid, 0, relax)
+            if len(t.pages) <= target:
+                z, d = mid, t
+            else:
+                hi = mid
+    notes = max(0, target - len(d.pages))
+    if notes:
+        d = render(z, notes, relax)
+    return d, z, notes, relax
 
 
 def build_pdf(info: dict, c: dict, path: str) -> dict:
@@ -1222,6 +1253,8 @@ def build_pdf(info: dict, c: dict, path: str) -> dict:
                  f"<table class='dt refs-t'><tr>{src_head}</tr>{src_rows}</table></section>")
     toc.append((1, "refs", L["refs"]))
 
+    if len(toc) > 30:
+        toc = [t for t in toc if t[0] == 1]
     toc_items = "".join(
         f"<li class='l{lvl}'><a href='#{hid}'>{_h(text)}</a></li>" for lvl, hid, text in toc
     )
@@ -1250,21 +1283,14 @@ def build_pdf(info: dict, c: dict, path: str) -> dict:
 </body></html>"""
 
     # ---------- ضبط عدد الصفحات ----------
-    def render(z: float, notes: int = 0):
-        return HTML(string=make_html(z, notes)).render()
+    # relax: يُستخدم فقط لو المحتوى لا يتسع، فتُلغى فواصل الأهداف/التطبيقي/الخاتمة
+    def render(z: float, notes: int = 0, relax: bool = False):
+        html = make_html(z, notes)
+        if relax:
+            html = html.replace("</style>", "#objs, #applied, #concl { break-before: auto; }</style>", 1)
+        return HTML(string=html).render()
 
-    # أكبر خط يبقي العدد <= المطلوب = أقل فراغ ممكن في آخر صفحة
-    lo, hi = 0.0, 1.4
-    best = (render(lo), lo)
-    for _ in range(11):
-        mid = (lo + hi) / 2
-        d = render(mid)
-        if len(d.pages) <= target:
-            lo, best = mid, (d, mid)
-        else:
-            hi = mid
-    doc_obj, z = best
-    notes = 0
+    doc_obj, z, notes, relax = _fit_pages(render, target)
     fills = [_page_fill(p) for p in doc_obj.pages[1:]]  # بدون الغلاف
     doc_obj.write_pdf(path)
     pages = len(doc_obj.pages)

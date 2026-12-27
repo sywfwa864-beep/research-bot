@@ -33,6 +33,12 @@ CATALOG = {
          "use": "International data and studies about schools and learning."},
     ],
     "hi": [
+        {"name": "بوابة الآثار المصرية", "org": "وزارة السياحة والآثار", "url": "https://egymonuments.gov.eg",
+         "use": "معلومات رسمية عن الآثار والمواقع التاريخية المصرية."},
+        {"name": "Encyclopaedia Britannica", "org": "Britannica", "url": "https://www.britannica.com",
+         "use": "مقالات مرجعية عن الشخصيات والعصور التاريخية."},
+        {"name": "The Metropolitan Museum of Art — Timeline of Art History", "org": "The Met",
+         "url": "https://www.metmuseum.org/toah", "use": "خلفية تاريخية وأثرية عن عصور مصر القديمة."},
         {"name": "الهيئة العامة للاستعلامات", "org": "الهيئة العامة للاستعلامات (مصر)",
          "url": "https://www.sis.gov.eg", "use": "معلومات رسمية عن تاريخ مصر وأحداثها الوطنية."},
         {"name": "ذاكرة مصر المعاصرة", "org": "مكتبة الإسكندرية",

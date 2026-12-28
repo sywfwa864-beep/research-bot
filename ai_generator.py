@@ -709,6 +709,15 @@ def _as_frame(raw) -> dict:
     return raw if isinstance(raw, dict) else {}
 
 
+def _unwrap_frame(raw: dict) -> dict:
+    """أحياناً يضع الموديل الأجزاء داخل مفتاح واحد مثل {"research": {...}}."""
+    if not ({"intro", "conclusion", "applied"} & set(raw)):
+        for v in raw.values():
+            if isinstance(v, dict) and {"intro", "conclusion"} & set(v):
+                return v
+    return raw
+
+
 def _normalize_oral(raw, info: dict) -> list:
     if isinstance(raw, list):
         if len(raw) == 1 and isinstance(raw[0], dict) and "oral" in raw[0]:
@@ -945,40 +954,47 @@ async def generate_research(info: dict) -> dict:
 
     axes = list(await asyncio.gather(*[axis_task(i) for i in range(len(info["axes"]))]))
 
-    # 2) باقي الأجزاء + دليل المناقشة بالتوازي
-    frame_raw, oral_raw = await asyncio.gather(
-        cached("frameb", _frame_prompt(info, axes, sources), 9000),
-        cached("oral", _oral_prompt(info, axes), 8000),
-    )
-    frame_raw = _as_frame(frame_raw)
-    applied = frame_raw.get("applied") or {}
-    if isinstance(applied, list):  # قائمة كتل مباشرة، أو كائن داخل قائمة
-        if len(applied) == 1 and isinstance(applied[0], dict) and "blocks" in applied[0]:
-            applied = applied[0]
-        else:
+    # لو جاء جزء ناقص نعيد توليده تلقائياً بدل إفشال الطلب
+    for attempt in range(1, 4):
+        # 2) باقي الأجزاء + دليل المناقشة بالتوازي
+        frame_raw, oral_raw = await asyncio.gather(
+            cached("frameb", _frame_prompt(info, axes, sources), 9000),
+            cached("oral", _oral_prompt(info, axes), 8000),
+        )
+        frame_raw = _unwrap_frame(_as_frame(frame_raw))
+        applied = frame_raw.get("applied") or {}
+        if isinstance(applied, list):  # قائمة كتل مباشرة، أو كائن داخل قائمة
+            if len(applied) == 1 and isinstance(applied[0], dict) and "blocks" in applied[0]:
+                applied = applied[0]
+            else:
+                applied = {"blocks": applied}
+        elif not isinstance(applied, dict):
             applied = {"blocks": applied}
-    elif not isinstance(applied, dict):
-        applied = {"blocks": applied}
-    result = {
-        "intro": _norm_blocks(frame_raw.get("intro")),
-        "axes": axes,
-        "applied": {"title": _s(applied.get("title")), "blocks": _norm_blocks(applied)},
-        "conclusion": _norm_blocks(frame_raw.get("conclusion")),
-        "recommendations": _paras(frame_raw.get("recommendations")),
-        "objectives": _paras(frame_raw.get("objectives")),
-        "limitations": _paras(frame_raw.get("limitations")),
-        "sources": sources,
-        "oral": _normalize_oral(oral_raw, info),
-    }
-    if not result["intro"] or not result["conclusion"] or not result["applied"]["blocks"]:
-        cache.pop("frameb", None)
+        result = {
+            "intro": _norm_blocks(frame_raw.get("intro")),
+            "axes": axes,
+            "applied": {"title": _s(applied.get("title")), "blocks": _norm_blocks(applied)},
+            "conclusion": _norm_blocks(frame_raw.get("conclusion")),
+            "recommendations": _paras(frame_raw.get("recommendations")),
+            "objectives": _paras(frame_raw.get("objectives")),
+            "limitations": _paras(frame_raw.get("limitations")),
+            "sources": sources,
+            "oral": _normalize_oral(oral_raw, info),
+        }
+        bad = []
+        if not result["intro"] or not result["conclusion"] or not result["applied"]["blocks"]:
+            bad.append("frameb")
+        if not any(o["qa"] for o in result["oral"]):
+            bad.append("oral")
+        if not bad:
+            break
+        log.warning("%s: أجزاء ناقصة (محاولة %d): %s، مفاتيح الرد: %s",
+                    code, attempt, bad, list(frame_raw)[:10])
+        for k in bad:
+            cache.pop(k, None)  # لا نحتفظ برد تالف في الكاش
         _save_cache(code, cache)
-        raise RuntimeError("أجزاء ناقصة في الرد (مقدمة/خاتمة/تطبيقي)")
-
-    if not any(o["qa"] for o in result["oral"]):
-        cache.pop("oral", None)  # لا نحتفظ برد تالف في الكاش
-        _save_cache(code, cache)
-        raise RuntimeError("دليل المناقشة ناقص في الرد")
+    else:
+        raise RuntimeError("أجزاء ناقصة في الرد (مقدمة/خاتمة/تطبيقي/دليل المناقشة)")
 
     # 3) ضبط الطول الكلي 3000-5000 كلمة (لو فشل الضبط لا نفقد البحث)
     try:

@@ -1200,6 +1200,8 @@ async def _process_order_inner(app: Application, code: str):
                 pg += f" ⚠️ فيه صفحة مملوءة {int(lay['min_fill'] * 100)}% فقط، راجعها"
             if lay.get("pages") != lay.get("target"):
                 pg += f" (المطلوب {lay.get('target')})"
+        if ai_generator.used_backup(code):
+            pg += " | 🟡 بعض الأجزاء اتكتبت بالبديل Z.AI، راجع البحث"
         await app.bot.send_message(
             ADMIN_ID,
             f"✅ تم توليد وإرسال البحث {code} للطالب." + (f" (حوالي {wc} كلمة)" if wc else "") + pg,

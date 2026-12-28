@@ -1081,7 +1081,7 @@ def _team_inline(info, L):
     return f"<b>{_h(L['team'])}:</b> {_h(info['team_name'])} &nbsp;|&nbsp; "
 
 
-def _fit_pages(render, target: int):
+def _fit_pages(render, target: int, fill=None):
     """أكبر خط مقروء لا يتجاوز العدد المطلوب، ثم صفحات ملاحظات لإكمال العدد بالظبط."""
     for relax in (False, True):
         lo, hi = 0.15, 1.0
@@ -1097,6 +1097,22 @@ def _fit_pages(render, target: int):
                 z, d = mid, t
             else:
                 hi = mid
+    # جرّب خطوطاً أصغر قليلاً واختر الأقل في الصفحات شبه الفاضية (والملاحظات)
+    fill = fill or _page_fill
+
+    def cost(doc):
+        return sum(fill(p) < 0.2 for p in doc.pages[1:]) + max(0, target - len(doc.pages))
+
+    if len(d.pages) <= target and cost(d):
+        best, chosen = cost(d), z
+        for f in (0.97, 0.93, 0.89, 0.84, 0.79, 0.73, 0.66):
+            zz = max(0.15, z * f)
+            t = render(zz, 0, relax)
+            if len(t.pages) <= target and cost(t) < best:
+                best, chosen, d = cost(t), zz, t
+                if not best:
+                    break
+        z = chosen
     notes = max(0, target - len(d.pages))
     if notes:
         d = render(z, notes, relax)

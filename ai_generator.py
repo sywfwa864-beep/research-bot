@@ -203,6 +203,53 @@ def is_transient_error(exc: Exception) -> bool:
     return _is_transient(exc)
 
 
+# ----------------------------------------------------------------------
+# البديل الأخير: Z.AI (موديل مجاني) عند تعثر Gemini
+# ----------------------------------------------------------------------
+ZAI_URL = "https://api.z.ai/api/paas/v4/chat/completions"
+# موديلات مجانية فقط: لا يُنادى أي موديل مدفوع حتى لو كُتب في المتغير
+ZAI_FREE = ("glm-4.7-flash", "glm-4.5-flash")
+_zai_lock = None
+_backup_tags = set()
+
+
+def used_backup(code: str) -> bool:
+    """هل استُخدم البديل في هذا الطلب؟ (ويمسح العلامة)"""
+    mine = {t for t in _backup_tags if t.startswith(code)}
+    _backup_tags.difference_update(mine)
+    return bool(mine)
+
+
+async def _call_zai(prompt: str, tag: str, max_tokens: int):
+    global _zai_lock
+    if _zai_lock is None:
+        _zai_lock = asyncio.Lock()      # الطبقة المجانية: طلب واحد في المرة
+    key = os.environ["ZAI_API_KEY"].strip()
+    model = os.getenv("ZAI_MODEL", ZAI_FREE[0])
+    if model not in ZAI_FREE:
+        model = ZAI_FREE[0]
+    body = {"model": model, "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0.7, "max_tokens": max_tokens,
+            "thinking": {"type": "disabled"}, "response_format": {"type": "json_object"}}
+    last = None
+    async with _zai_lock:
+        for attempt in range(1, 5):
+            try:
+                async with httpx.AsyncClient(timeout=GEN_TIMEOUT) as client:
+                    r = await client.post(ZAI_URL, json=body, headers={"Authorization": f"Bearer {key}"})
+                r.raise_for_status()
+                data = _parse(r.json()["choices"][0]["message"]["content"])
+                _backup_tags.add(tag)
+                log.info("%s: تم التوليد بالبديل %s", tag, model)
+                return data
+            except Exception as exc:  # noqa: BLE001
+                last = exc
+                log.warning("%s Z.AI attempt %d failed: %s", tag, attempt, exc)
+                if attempt < 4:
+                    await asyncio.sleep(5 * attempt)
+    raise RuntimeError(f"Z.AI: {last}")
+
+
 async def _call_json(prompt: str, tag: str, max_tokens: int = 8000):
     config = types.GenerateContentConfig(
         response_mime_type="application/json",
@@ -228,6 +275,12 @@ async def _call_json(prompt: str, tag: str, max_tokens: int = 8000):
             if transient:
                 transient_fails += 1
             log.warning("%s attempt %d failed: %s", tag, attempt, exc)
+            # بعد فشلين من Gemini جرّب البديل (مرة واحدة لكل طلب توليد)
+            if attempt == 2 and os.getenv("ZAI_API_KEY", "").strip():
+                try:
+                    return await _call_zai(prompt, tag, max_tokens)
+                except Exception as zexc:  # noqa: BLE001
+                    log.warning("%s: البديل فشل: %s", tag, zexc)
             await asyncio.sleep(min(15 * attempt, 90) if transient else 3 * attempt)
     raise RuntimeError(f"فشل طلب التوليد ({tag}): {last}")
 
@@ -238,7 +291,37 @@ async def _call_json(prompt: str, tag: str, max_tokens: int = 8000):
 _LANG_NAMES = {"fr": "French", "de": "German"}
 
 
+_MATH_RULES = (
+    "\n\nقواعد علمية وشكلية مُقدَّمة على أي تعليمة سابقة:\n"
+    "- الجذور المركبة (المميز السالب) تعني فقط عدم وجود جذور حقيقية. ممنوع ربطها بخطر أو عطل أو تلف "
+    "أو عدم استقرار. الأعداد المركبة في التيار المتردد تعبّر عن المقدار وفرق الطور.\n"
+    "- التيار = الجهد ÷ المعاوقة (I = V / Z). لا تدّعِ أن تيار دائرة تحكمه معادلة تربيعية. لو طلب المشروع "
+    "معادلة تربيعية فقدّمها صراحةً كتمرين رياضي افتراضي مستقل لا يصف دائرة حقيقية.\n"
+    "- لا تخترع حدود أمان أو قيم جهد أو تيار «خطرة» لأي جهاز.\n"
+    "- اكتب الرموز بشكلها الرياضي: ² و √ و Δ. ممنوع sqrt أو ^ أو أسماء متغيرات بشرطة سفلية مثل z_V "
+    "أو كلمات إنجليزية مثل Numerator وDenominator وDelta (اكتب: البسط، المقام، المميز).\n")
+
+_TIDY = ((r"\bsqrt\s*\(", "√("), (r"\^2(?!\d)", "²"), (r"\^3(?!\d)", "³"),
+         (r"\bDelta\b", "Δ"), (r"\bNumerator\b", "البسط"), (r"\bDenominator\b", "المقام"))
+
+
+def _tidy_math(obj):
+    """تنظيف الرموز البرمجية من نصوص الرياضيات والفيزياء (دون المساس بالروابط)."""
+    if isinstance(obj, str):
+        if "://" not in obj:
+            for pat, rep in _TIDY:
+                obj = re.sub(pat, rep, obj)
+        return obj
+    if isinstance(obj, list):
+        return [_tidy_math(x) for x in obj]
+    if isinstance(obj, dict):
+        return {k: _tidy_math(v) for k, v in obj.items()}
+    return obj
+
+
 def _in_language(info: dict, prompt: str) -> str:
+    if info.get("subject_name") in ("الرياضيات", "الفيزياء"):
+        prompt += _MATH_RULES
     name = _LANG_NAMES.get(info["lang"])
     if not name:
         return prompt
@@ -902,6 +985,8 @@ async def generate_research(info: dict) -> dict:
         await _rebalance(info, result, sources)
     except Exception as exc:  # noqa: BLE001
         log.warning("%s: تعذر ضبط الطول: %s", code, exc)
+    if info.get("subject_name") in ("الرياضيات", "الفيزياء"):
+        result = _tidy_math(result)
     result["word_count"] = _body_words(result)
     log.info("%s: total body words = %d", code, result["word_count"])
     _clear_cache(code)
